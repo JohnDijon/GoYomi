@@ -1,6 +1,6 @@
 // Game record: a tree of positions (so take-backs and "what if" branches are
 // never lost), rule checks with human-readable reasons, scoring and SGF.
-import { Board, BLACK, WHITE, EMPTY, PASS, N, POINTS, pt, ptX, ptY, ptName } from './board.js';
+import { Board, BLACK, WHITE, EMPTY, PASS, N, POINTS, STAR_EDGE, pt, ptX, ptY, ptName } from './board.js';
 
 let nextId = 1;
 
@@ -21,13 +21,25 @@ export class GameNode {
   get isPass() { return this.parent !== null && this.move === PASS; }
 }
 
-// Standard 9x9 handicap points (star points on the 3-3 and tengen).
-const HANDICAP = {
-  2: [[6, 2], [2, 6]],
-  3: [[6, 2], [2, 6], [6, 6]],
-  4: [[6, 2], [2, 6], [6, 6], [2, 2]],
-  5: [[6, 2], [2, 6], [6, 6], [2, 2], [4, 4]],
-};
+// Standard handicap points: the star points (3-3 on 9x9, 4-4 on bigger boards),
+// corners first, then tengen for odd counts, then the sides. 9x9 takes up to 5.
+export const MAX_HANDICAP = N >= 13 ? 9 : 5;
+const HANDICAP = {};
+{
+  const lo = STAR_EDGE, hi = N - 1 - STAR_EDGE, mid = (N - 1) / 2;
+  const corners = [[hi, lo], [lo, hi], [hi, hi], [lo, lo]], center = [mid, mid];
+  const sides = [[lo, mid], [hi, mid]], ends = [[mid, lo], [mid, hi]];
+  HANDICAP[2] = corners.slice(0, 2);
+  HANDICAP[3] = corners.slice(0, 3);
+  HANDICAP[4] = corners;
+  HANDICAP[5] = [...corners, center];
+  if (MAX_HANDICAP >= 9) {
+    HANDICAP[6] = [...corners, ...sides];
+    HANDICAP[7] = [...corners, ...sides, center];
+    HANDICAP[8] = [...corners, ...sides, ...ends];
+    HANDICAP[9] = [...corners, ...sides, ...ends, center];
+  }
+}
 
 // Record details kept from a loaded SGF and written back on saving (besides the
 // players' names, PB/PW, and the result, RE, which have their own rules).

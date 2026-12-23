@@ -176,12 +176,15 @@ files.set('engine-worker.js', Buffer.from(bundle(path.join(src, 'engine-worker.j
 // The workers are created by URL; in the bundle they are plain sibling scripts.
 files.set('app.js', Buffer.from(bundle(path.join(src, 'app.js'), {
   'engine-client.js': {
-    "new Worker(new URL('./engine-worker.js', import.meta.url), { type: 'module' })": `new Worker('${v('engine-worker.js')}')`,
-    "new Worker(new URL('./katago-worker.js', import.meta.url), { type: 'module' })": `new Worker('${v('katago-worker.js')}')`,
+    "new Worker(new URL(`./engine-worker.js?size=${N}`, import.meta.url), { type: 'module' })": `new Worker('${v('engine-worker.js')}&size=' + N)`,
+    "new Worker(new URL(`./katago-worker.js?size=${N}`, import.meta.url), { type: 'module' })": `new Worker('${v('katago-worker.js')}&size=' + N)`,
   },
 })));
 files.set('style.css', fs.readFileSync(path.join(root, 'style.css')));
 for (const f of ['social.png', 'icon.png', 'icon-32.png', 'icon-180.png', 'LICENSE', 'THIRD_PARTY_NOTICES.txt']) files.set(f, fs.readFileSync(path.join(root, f)));
+// The home screen web app: its manifest and the offline cache. Not stamped:
+// browsers look for them under these names.
+for (const f of ['manifest.webmanifest', 'sw.js']) files.set(f, fs.readFileSync(path.join(root, f)));
 
 let html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const swap = (from, to) => {

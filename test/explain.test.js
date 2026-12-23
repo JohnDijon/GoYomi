@@ -291,14 +291,14 @@ test('cachedFacts recomputes when any read is replaced, even by one of the same 
   assert.ok(types(b).includes('cut') && !types(a).includes('cut'));
 });
 
-test('purposeFacts: one area near the move, "builds" until the coach expects it to be yours', () => {
+test('purposeFacts: areas near the move, "builds" until the coach expects it to be yours', () => {
   const LL = ['A3', 'B3', 'C3', 'A2', 'B2', 'C2', 'A1', 'B1', 'C1'], UR = ['G9', 'H9', 'J9', 'G8', 'H8', 'J8', 'G7', 'H7', 'J7'];
   const reads = own => ({ before: read(BLACK), after: read(WHITE, { own, score: 0 }), baseline: read(WHITE, { score: -10, moves: [['D5']] }) });
   const purpose = own => purposeFacts(P('C3'), BLACK, reads(own)).find(f => f.type === 'purpose');
   assert.equal(purpose(ownAll(LL, 0.3)).regions[0].kind, 'builds', 'gains there, but not yet expected to be Black\'s');
   assert.equal(purpose(ownAll(LL, 0.7)).regions[0].kind, 'claims');
   assert.equal(purpose({ ...ownAll(LL, 0.3), ...ownAll(UR, 0.8) }), undefined, 'the biggest gain is far from the move: say nothing');
-  assert.equal(purpose({ ...ownAll(LL, 0.8), ...ownAll(['D3', 'E3', 'F3', 'D2', 'E2', 'F2', 'D1', 'E1', 'F1'], 0.8) }).regions.length, 1, 'one area only');
+  assert.equal(purpose({ ...ownAll(LL, 0.8), ...ownAll(['D3', 'E3', 'F3', 'D2', 'E2', 'F2', 'D1', 'E1', 'F1'], 0.8) }).regions.length, 2, 'two neighbouring areas that gain alike are both named');
 });
 
 test('purposeFacts: "otherwise" only when the opponent wanted the same point', () => {

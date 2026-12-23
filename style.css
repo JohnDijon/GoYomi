@@ -297,3 +297,9 @@ menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 1
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   .stone.vanish { display: none; }
 }
+
+/* The coach's report under a flagged move: Плюсы / Минусы / Почему минусы перевешивают. */
+.fb-part { margin: 10px 0 0; font-size: 13px; }
+.book-comment { margin: 4px 0 0; font-size: 13px; }
+.book-comment summary { cursor: pointer; color: var(--muted, #888); }
+.book-comment p { margin: 4px 0 0; line-height: 1.45; }

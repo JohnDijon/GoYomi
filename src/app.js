@@ -1,22 +1,28 @@
 // GoYomi controller: wires the game record, the opponent engine, the coach
 // engine and the board view together.
-import { BLACK, WHITE, EMPTY, PASS, POINTS, ptName } from './board.js';
-import { Game, reasonText, colorName } from './game.js';
+import { BLACK, WHITE, EMPTY, PASS, POINTS, N, ptName } from './board.js';
+import { SIZES, SIZE_KEY } from './size.js';
+import { Game, reasonText, colorName, MAX_HANDICAP } from './game.js';
 import { Engine, EnginePool, KataWorker, KataEngine, KataPool, MIN_RATE, effort } from './engine-client.js';
 import { LEVELS, LEVEL_BATCH, nextLevel, keyMoments, skippedPoint, topChoices, earlyPass, chooseMove, chooseKataMove, shouldPass, estimateDead, gradeMove, reviewNeeded, entryFor, preferUsefulMove, readRecipe, workKey, gradesMove, GRADES, threats, describeScore } from './coach.js';
 import { boardFacts, cachedFacts } from './explain.js';
-import { COACH_FOR, resolveLevel, gradeLabel, levelGrade, verdict, describe, describeNote, atariWarnings, ignoreNote, hintReason, regionName, hideAnswer, mistakeLines, missedLine } from './wording.js';
+import { COACH_FOR, resolveLevel, gradeLabel, levelGrade, verdict, describe, describeNote, atariWarnings, ignoreNote, hintReason, regionIn, hideAnswer, mistakeLines, missedLine, mistakeReport, plural as ruPlural } from './wording.js';
 import { BoardView } from './view.js';
 import { linkPoints, pointReadout, movePhrase, plainText, positionPhrase, resultPhrase } from './access.js';
 import { initAnnouncer, announce, speak, hush, setSpeech, repeatLast, speechAvailable } from './announce.js';
 import { renderGraph } from './graph.js';
 import { safeStorage } from './storage.js';
+import { loadBook, importBook, removeBook, bookMeta, bookFor, bookLines } from './joseki.js';
 import { stoneSound, playSound, setSoundEnabled, SOUNDS, ZZFXSound } from './sound.js';
 
 const $ = s => document.querySelector(s);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const STORE = 'goYomi.v1';
-const OLD_STORE = 'goDojo.v1'; // autosaves from before the rename
+// Each board size keeps its own autosave (9x9 keeps the original key).
+const STORE = N === 9 ? 'goYomi.v1' : `goYomi.v1.${N}`;
+const OLD_STORE = N === 9 ? 'goDojo.v1' : null; // autosaves from before the rename
+// A new game or a loaded SGF waiting for the page to come back at another board size.
+const PENDING = 'goYomi.pending';
+const maxHandicap = size => size >= 13 ? 9 : 5;
 // Every save and load goes through this: in memory when the browser's storage is blocked.
 const storage = safeStorage(() => localStorage);
 
@@ -123,6 +129,12 @@ const aiColor = () => settings.human ? 3 - settings.human : 0;
 const level = () => LEVELS[settings.level];
 const aiLabel = () => `AI (${level().name})`;
 const who = c => !settings.human ? colorName(c) : c === settings.human ? 'You' : 'AI';
+// The coach's panel is in Russian: "Вы", "ИИ", "Чёрные"; past/present verb forms
+// for them (ИИ сыграл / вы сыграли / белые сыграли).
+const ruWho = c => !settings.human ? (c === BLACK ? 'Чёрные' : 'Белые') : c === settings.human ? 'Вы' : 'ИИ';
+const ruPast = (c, ai, other) => settings.human && c !== settings.human ? ai : other;
+const ruWhoLc = c => ruWho(c) === 'ИИ' ? 'ИИ' : ruWho(c).toLowerCase();
+const ruFut = (c, ai, you, they) => !settings.human ? they : c === settings.human ? you : ai;
 const whose = c => !settings.human ? `${colorName(c)}'s` : c === settings.human ? 'Your' : 'AI\'s';
 const fmtK = n => n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
 const plural = (n, w) => `${n} ${n === 1 ? w : w.replace(/y$/, 'ie') + 's'}`;
@@ -323,7 +335,7 @@ function humanPass() {
   const early = settings.coach && node.analysis && passWarned !== node ? earlyPass(node.board, node.analysis) : null;
   if (early) {
     passWarned = node;
-    flash(`Too early to pass: about ${early.undecided} points are still undecided, for example around the ${regionName(early.move, coachLevel())}. Press Pass again to pass anyway.`);
+    flash(`Пасовать рано: около ${early.undecided} ${ruPlural(early.undecided, 'пункта', 'пунктов', 'пунктов')} ещё не поделены, например ${regionIn(early.move)}. Нажмите «Pass» ещё раз, чтобы всё же спасовать.`);
     render();
     return;
   }
@@ -645,9 +657,9 @@ function gradeSpeech(node) {
   const skip = skipLine(node, shown);
   if (skip) all.push(skip);
   const lines = puzzle(node, shown) ? hideAnswer(all, answerPoints(node)) : all;
-  const said = puzzle(node, shown) ? 'There was something better here. Can you find it?'
-    : `${found(node, shown) ? 'You found it! ' : ''}${verdict(node.grade, level, shown)}`;
-  return plainText(`Coach: ${shown.label}. ${said} ${lines.join(' ')}`);
+  const said = puzzle(node, shown) ? 'Здесь был ход сильнее. Сможете его найти?'
+    : `${found(node, shown) ? 'Вы нашли его! ' : ''}${verdict(node.grade, level, shown, node.parent.board)}`;
+  return plainText(`Тренер: ${shown.label}. ${said} ${lines.join(' ')}`);
 }
 
 // What the coach knows about node's move so far (explain.js), from whatever
@@ -970,7 +982,7 @@ function renderBadge() {
   if (!shows) { el.hidden = true; return; }
   const pt = node.move === PASS ? 'pass' : ptName(node.move);
   const shown = node.grade && levelGrade(node.grade, coachLevel(), factsFor(node));
-  const text = shown ? `${shown.label} · ${pt}` : 'grading…';
+  const text = shown ? `${shown.label} · ${pt}` : 'оцениваю…';
   const key = `${text}|${shown ? shown.color : ''}`;
   el.hidden = false;
   if (el.dataset.key === key) return;
@@ -1045,14 +1057,14 @@ function renderCoach() {
   const tb = $('#threatBox');
   tb.hidden = !(threat && threat.node === node);
   if (!tb.hidden) {
-    if (threat.pending) setHTML(tb, 'Looking at the board from the opponent\'s side…');
-    else if (threat.none) setHTML(tb, 'The opponent has nothing urgent here.');
+    if (threat.pending) setHTML(tb, 'Смотрю на доску глазами соперника…');
+    else if (threat.none) setHTML(tb, 'У соперника здесь нет ничего срочного.');
     else {
-      const oppName = !settings.human ? colorName(threat.opp) : threat.opp === settings.human ? 'you' : 'the AI';
-      setHTML(tb, linkPoints(`<p><b>Their idea:</b> if ${!settings.human ? colorName(threat.me) : threat.me === settings.human ? 'you' : 'the AI'} played somewhere else, ${oppName} would play <b>${ptName(threat.move)}</b>.` +
-        (threat.cost >= 1 && coachLevel() !== 'beginner' ? ` Ignoring it costs about <b>${plural(Math.round(threat.cost), 'point')}</b>.` : '') + '</p>' +
+      const cost = Math.round(threat.cost);
+      setHTML(tb, linkPoints(`<p><b>Идея соперника:</b> если ${ruWhoLc(threat.me)} ${ruFut(threat.me, 'сыграет', 'сыграете', 'сыграют')} в другом месте, ${ruWhoLc(threat.opp)} ${ruFut(threat.opp, 'сыграет', 'сыграете', 'сыграют')} на <b>${ptName(threat.move)}</b>.` +
+        (threat.cost >= 1 && coachLevel() !== 'beginner' ? ` Если это проигнорировать, потеря составит около <b>${cost} ${ruPlural(cost, 'очка', 'очков', 'очков')}</b>.` : '') + '</p>' +
         `<ul class="explain">${describe(threat.facts, { level: coachLevel(), mover: threat.opp, you: settings.human, intent: true }).map(t => `<li>${t}</li>`).join('')}</ul>` +
-        '<p class="muted small">Numbered stones show how they expect it to continue. Press <kbd>O</kbd> again to hide.</p>'));
+        '<p class="muted small">Пронумерованные камни показывают ожидаемое продолжение. Нажмите <kbd>O</kbd> ещё раз, чтобы скрыть.</p>'));
     }
   }
   holdCoachHeight();
@@ -1092,10 +1104,10 @@ function renderReview() {
     const s = stats[c];
     if (!s.n) return '';
     const pills = ['blunder', 'mistake', 'inaccuracy'].filter(k => s.counts[k])
-      .map(k => `<span class="pill" style="--pill:${GRADES[k].color};--pill-ink:${GRADES[k].ink}">${plural(s.counts[k], gradeLabel(k, level).toLowerCase())}</span>`).join(' ');
-    const avg = level === 'beginner' ? '' : `<span class="muted">avg −${(s.loss / s.n).toFixed(1)} pts/move</span>`;
-    return `<div class="rv-row"><span class="stone-icon ${c === BLACK ? 'black' : 'white'}"></span><b>${who(c)}</b>` +
-      `${avg}${pills || '<span class="muted">no mistakes yet</span>'}</div>`;
+      .map(k => `<span class="pill" style="--pill:${GRADES[k].color};--pill-ink:${GRADES[k].ink}">${gradeLabel(k, level)}: ${s.counts[k]}</span>`).join(' ');
+    const avg = level === 'beginner' ? '' : `<span class="muted">в среднем −${(s.loss / s.n).toFixed(1)} очка за ход</span>`;
+    return `<div class="rv-row"><span class="stone-icon ${c === BLACK ? 'black' : 'white'}"></span><b>${ruWho(c)}</b>` +
+      `${avg}${pills || '<span class="muted">ошибок пока нет</span>'}</div>`;
   };
   const worst = [...stats[BLACK].worst, ...stats[WHITE].worst].sort((a, b) => b.grade.ptLoss - a.grade.ptLoss).slice(0, 5);
   const chip = n => `<button class="chip" data-id="${n.id}" data-pt="${n.move}" title="Jump to this move">#${n.depth} ${ptName(n.move)}${level === 'beginner' ? '' : ` −${n.grade.ptLoss.toFixed(0)}`}</button>`;
@@ -1128,15 +1140,14 @@ function skipLine(node, shown) {
   }
   const s = skippedPoint(run);
   if (!s) return null;
-  const whose = node.color === settings.human ? 'your' : `${colorName(node.color)}'s`;
-  return `${ptName(s.point)} has been one of the coach's top choices for ${whose} last ${s.count} moves. What makes it so big?`;
+  return `${ptName(s.point)} уже ${s.count} ${ruPlural(s.count, 'ход', 'хода', 'ходов')} подряд среди лучших вариантов тренера. Почему этот пункт такой большой?`;
 }
 
 // Under the AI's latest move: "you don't need to answer this", once the coach
 // has read the player's position (games against the AI only).
 function ignoreLine(node) {
   if (!settings.human || !settings.coach || resigned || node.color === settings.human || node !== game.current || !node.analysisDone) return null;
-  return ignoreNote(node.board, node.move, node.analysis, coachLevel());
+  return ignoreNote(node.board, node.move, node.analysis);
 }
 
 // Find it yourself: the player's Mistake or Blunder against the AI, with the
@@ -1163,12 +1174,29 @@ function reveal(node) {
   node.parent.helped = true;
   render();
   const level = coachLevel(), shown = levelGrade(node.grade, level, factsFor(node));
-  announce(plainText(`Coach: ${verdict(node.grade, level, shown)}`));
+  announce(plainText(`Тренер: ${verdict(node.grade, level, shown, node.parent.board)}`));
+}
+
+// What the imported joseki / opening book says about a move, as a block of the
+// move's card ('' without a book or when the book doesn't know the position).
+function bookBlock(node, hide, shown = null) {
+  if (!bookMeta() || !node.parent || node.move === PASS) return '';
+  const path = [];
+  for (let n = node; n; n = n.parent) path.unshift(n);
+  const b = bookLines(bookFor(path, node), ptName, { hide });
+  if (!b) return '';
+  // The book was searched far deeper than the coach's quick look: when they
+  // disagree, say which to trust.
+  if (b.bad && shown && ['best', 'good'].includes(shown.key)) {
+    b.lines.push('Тренер оценил ход выше, но его анализ короткий, а книга посчитана намного глубже: здесь вернее оценка книги.');
+  }
+  return `<p class="fb-part"><b>${b.title}</b></p><ul class="explain">${b.lines.map(t => `<li>${t}</li>`).join('')}</ul>` +
+    (b.comment ? `<details class="book-comment"><summary>Комментарий словаря</summary><p>${b.comment}</p></details>` : '');
 }
 
 function moveEntry(node) {
   const latest = node === game.current;
-  const head = pill => `<div class="fb-head">${pill}<span><b>${who(node.color)}</b> ${node.move === PASS ? 'passed' : `played <b>${ptName(node.move)}</b>`}</span></div>`;
+  const head = pill => `<div class="fb-head">${pill}<span><b>${ruWho(node.color)}</b> ${node.move === PASS ? (node.color === settings.human ? 'спасовали' : ruPast(node.color, 'спасовал', 'спасовали')) : `${ruPast(node.color, 'сыграл', 'сыграли')} <b>${ptName(node.move)}</b>`}</span></div>`;
   const wrap = html => `<div class="fb-entry${latest ? ' latest' : ''}">${html}</div>`;
   const list = lines => lines.length ? `<ul class="explain">${lines.map(t => `<li>${t}</li>`).join('')}</ul>` : '';
   if (node.move === PASS) return wrap(head(''));
@@ -1177,30 +1205,41 @@ function moveEntry(node) {
   // Ungraded (AI) moves: just what the player has to react to.
   if (!isGraded(node)) {
     const notes = describeNote(facts, ctx), ignore = ignoreLine(node);
-    return wrap(head('') + list(ignore ? [...notes, ignore] : notes));
+    return wrap(head('') + list(ignore ? [...notes, ignore] : notes) + bookBlock(node, false));
   }
   const g = node.grade;
   let html;
   if (!settings.show.feedback) html = head('');
-  else if (!g) html = head(`<span class="pill pending">${node.checkMove != null ? 'double-checking…' : 'grading…'}</span>`);
+  else if (!g) html = head(`<span class="pill pending">${node.checkMove != null ? 'перепроверяю…' : 'оцениваю…'}</span>`);
   else if (puzzle(node, ctx.shown = levelGrade(g, level, facts))) {
-    html = head(`<span class="pill" style="--pill:${ctx.shown.color};--pill-ink:${ctx.shown.ink}">${ctx.shown.label}</span>`) + '<p>There was something better here. Can you find it?</p>' +
-      `<div class="fb-actions"><button data-act="retry" data-id="${node.id}">Try again</button><button data-act="reveal" data-id="${node.id}">Show answer</button></div>`;
+    html = head(`<span class="pill" style="--pill:${ctx.shown.color};--pill-ink:${ctx.shown.ink}">${ctx.shown.label}</span>`) + '<p>Здесь был ход сильнее. Сможете его найти?</p>' +
+      `<div class="fb-actions"><button data-act="retry" data-id="${node.id}">Попробовать ещё</button><button data-act="reveal" data-id="${node.id}">Показать ответ</button></div>`;
   } else {
-    html = head(`<span class="pill" style="--pill:${ctx.shown.color};--pill-ink:${ctx.shown.ink}">${ctx.shown.label}</span>`) + `<p>${found(node, ctx.shown) ? '<b>You found it!</b> ' : ''}${verdict(g, level, ctx.shown)}</p>`;
+    html = head(`<span class="pill" style="--pill:${ctx.shown.color};--pill-ink:${ctx.shown.ink}">${ctx.shown.label}</span>`) + `<p>${found(node, ctx.shown) ? '<b>Вы нашли его!</b> ' : ''}${verdict(g, level, ctx.shown, node.parent.board, ctx.shown.flagged && g.bestMove !== PASS)}</p>`;
     if (g.grade !== 'best' && g.bestMove !== PASS) {
-      html += `<div class="fb-actions"><button data-act="try" data-id="${node.id}">${armed === node ? `Play ${ptName(g.bestMove)}` : `Try ${ptName(g.bestMove)} instead`}</button></div>`;
+      html += `<div class="fb-actions"><button data-act="try" data-id="${node.id}">${armed === node ? `Сыграть ${ptName(g.bestMove)}` : `Попробовать ${ptName(g.bestMove)}`}</button></div>`;
     }
   }
-  if (node.backTo && !resigned) html += `<div class="fb-actions"><button data-act="back" data-id="${node.id}">Back to my move (${ptName(node.backTo.move)})</button></div>`;
+  if (node.backTo && !resigned) html += `<div class="fb-actions"><button data-act="back" data-id="${node.id}">Вернуть мой ход (${ptName(node.backTo.move)})</button></div>`;
   const all = describe(facts, ctx);
   const missed = g && ctx.shown && ctx.shown.flagged ? tookNext(node) : null;
   if (missed != null) all.unshift(missedLine(missed, ctx));
   const skip = g && ctx.shown && skipLine(node, ctx.shown);
   if (skip) all.push(skip);
   const lines = g && ctx.shown && puzzle(node, ctx.shown) ? hideAnswer(all, answerPoints(node)) : all;
-  if (settings.coach && !(node.reads && node.reads.threat && node.reads.baseline)) lines.push('<span class="muted">Reading the idea behind this move…</span>');
-  return wrap(html + list(lines));
+  if (settings.coach && !(node.reads && node.reads.threat && node.reads.baseline)) lines.push('<span class="muted">Разбираю идею этого хода…</span>');
+  // A flagged move (unless it's a puzzle): its strengths, its weaknesses, and
+  // why the weaknesses win. The other lines (missed point, reading…) stay above.
+  if (g && ctx.shown && ctx.shown.flagged && !puzzle(node, ctx.shown) && g.bestMove !== PASS) {
+    const r = mistakeReport(facts, ctx, { before: node.parent.board, move: node.move, g, an: node.parent.analysis });
+    const described = new Set(describe(facts, ctx));
+    const block = (title, xs) => `<p class="fb-part"><b>${title}</b></p>${list(xs)}`;
+    return wrap(html + list(lines.filter(t => !described.has(t))) +
+      block('Плюсы хода', r.plus.length ? r.plus : ['Заметных плюсов у этого хода нет.']) +
+      block('Минусы', r.minus) +
+      block(`Почему минусы перевешивают`, r.why) + bookBlock(node, false, ctx.shown));
+  }
+  return wrap(html + list(lines) + bookBlock(node, !!(g && ctx.shown && puzzle(node, ctx.shown)), g ? ctx.shown : null));
 }
 
 // After a finished game against the AI, the few of the player's mistakes most
@@ -1219,16 +1258,16 @@ function keyMomentsHtml() {
   const item = ({ node: n, turning }) => {
     const shown = levelGrade(n.grade, level, factsFor(n));
     const pts = Math.max(1, Math.round(n.grade.ptLoss));
-    const size = level === 'beginner' ? shown.label : `lost about ${plural(pts, 'point')}`;
+    const size = level === 'beginner' ? shown.label : `потеря около ${pts} ${ruPlural(pts, 'очка', 'очков', 'очков')}`;
     const why = hideAnswer(mistakeLines(factsFor(n), { level, mover: n.color, you: settings.human, shown }), answerPoints(n))[0];
     const name = n.move === PASS ? 'pass' : ptName(n.move);
-    return `<li><button class="chip" data-id="${n.id}"${n.move === PASS ? '' : ` data-pt="${n.move}"`} title="Jump to this move">Move ${n.depth} · ${name}</button>` +
-      `${turning ? ' <b>Turning point.</b>' : ''} ${cap(size)}.${why ? ` <span class="muted">${why}</span>` : ''}</li>`;
+    return `<li><button class="chip" data-id="${n.id}"${n.move === PASS ? '' : ` data-pt="${n.move}"`} title="Перейти к этому ходу">Ход ${n.depth} · ${name}</button>` +
+      `${turning ? ' <b>Переломный момент.</b>' : ''} ${cap(size)}.${why ? ` <span class="muted">${why}</span>` : ''}</li>`;
   };
   const body = picks.length ? `<ul>${picks.map(item).join('')}</ul>`
-    : !waiting ? `<p>${bad.length ? 'Your mistakes this game were hard to see. The graph shows where they were.' : 'No big mistakes this game. Nicely played.'}</p>` : '';
-  const more = waiting ? `<p class="muted">The coach is still grading ${plural(waiting, 'move')}…</p>` : '';
-  return linkPoints(`<div class="key-moments"><h3>Key moments</h3>${body}${more}</div>`);
+    : !waiting ? `<p>${bad.length ? 'Ваши ошибки в этой партии было трудно заметить. График показывает, где они были.' : 'Крупных ошибок в этой партии не было. Хорошая игра!'}</p>` : '';
+  const more = waiting ? `<p class="muted">Тренер ещё оценивает ${waiting} ${ruPlural(waiting, 'ход', 'хода', 'ходов')}…</p>` : '';
+  return linkPoints(`<div class="key-moments"><h3>Ключевые моменты</h3>${body}${more}</div>`);
 }
 
 // The finished game's result for the player: 1 won, -1 lost, 0 drawn, null
@@ -1439,7 +1478,7 @@ function kept(written) {
 
 function load() {
   try {
-    const d = JSON.parse(storage.getItem(STORE) || storage.getItem(OLD_STORE));
+    const d = JSON.parse(storage.getItem(STORE) || (OLD_STORE && storage.getItem(OLD_STORE)));
     if (!d) return false;
     settings = { ...structuredClone(DEFAULTS), ...d.settings, show: { ...DEFAULTS.show, ...(d.settings && d.settings.show) } };
     settings.level = Math.min(LEVELS.length - 1, Math.max(0, settings.level | 0));
@@ -1454,7 +1493,7 @@ function load() {
     if (![0, BLACK, WHITE].includes(settings.lastHuman)) settings.lastHuman = DEFAULTS.lastHuman;
     if (!COACH_FOR.some(o => o.key === settings.coachFor)) settings.coachFor = DEFAULTS.coachFor;
     if (![0, BLACK, WHITE].includes(settings.human)) settings.human = DEFAULTS.human;
-    if (![0, 2, 3, 4, 5].includes(settings.handicap)) settings.handicap = DEFAULTS.handicap;
+    if (!(settings.handicap === 0 || (Number.isInteger(settings.handicap) && settings.handicap >= 2 && settings.handicap <= MAX_HANDICAP))) settings.handicap = DEFAULTS.handicap;
     if (!Number.isFinite(settings.komi)) settings.komi = DEFAULTS.komi;
     game = Game.fromSGF(d.sgf);
     const list = v => Array.isArray(v) ? v : [];
@@ -1490,7 +1529,29 @@ function exportSGF() {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
+// The board size an SGF record is for (SZ, 19 when it doesn't say), or null.
+function sgfSize(text) {
+  const m = /SZ\s*\[\s*(\d+)\s*(?::\s*(\d+)\s*)?\]/.exec(text);
+  if (!m) return 19;
+  return !m[2] || m[1] === m[2] ? +m[1] : null;
+}
+
+// Reloads the page at another board size; the current game stays saved for when
+// you come back. pending (a new game's settings, or an SGF) is picked up on load.
+function switchSize(size, pending = null) {
+  save();
+  try {
+    storage.setItem(SIZE_KEY, String(size));
+    if (pending) storage.setItem(PENDING, JSON.stringify(pending));
+  } catch { /* storage blocked: the URL still carries the size */ }
+  const url = new URL(location.href);
+  url.searchParams.set('size', String(size));
+  location.href = url.href;
+}
+
 function importSGF(text) {
+  const size = sgfSize(text);
+  if (size !== N && SIZES.includes(size)) { switchSize(size, { sgf: text }); return; }
   try {
     const g = Game.fromSGF(text);
     cancelAI();
@@ -1519,10 +1580,20 @@ function openNewGame() {
   // After loading a game (study mode), offer the colour the player had before.
   f.elements.color.value = String(settings.studyFromImport ? settings.lastHuman : settings.human);
   f.elements.level.value = String(ladderLevel()); // a finished game moves the ladder
+  f.elements.size.value = String(N);
+  fillHandicap(f, N);
   f.elements.handicap.value = String(settings.handicap);
   f.elements.komi.value = String(settings.komi);
   dlg.returnValue = ''; // Esc keeps the previous returnValue, which would re-run newGame()
   dlg.showModal();
+}
+
+// Handicap choices for a board size: up to 5 stones on 9x9, 9 on bigger boards.
+function fillHandicap(f, size) {
+  const sel = f.elements.handicap, was = +sel.value || 0, max = maxHandicap(size);
+  sel.innerHTML = '<option value="0">None</option>' +
+    Array.from({ length: max - 1 }, (_, i) => `<option value="${i + 2}">${i + 2}</option>`).join('');
+  sel.value = String(Math.min(was, max));
 }
 
 function setupDialog() {
@@ -1533,16 +1604,30 @@ function setupDialog() {
   const cancel = $('#dlgCancel');
   if (cancel) cancel.onclick = () => dlg.close('cancel');
   f.elements.handicap.onchange = () => { f.elements.komi.value = +f.elements.handicap.value ? '0.5' : '7'; };
+  f.elements.size.onchange = () => fillHandicap(f, +f.elements.size.value);
   dlg.addEventListener('close', () => {
     if (dlg.returnValue !== 'ok') return;
-    settings.human = +f.elements.color.value;
-    settings.studyFromImport = false;
-    settings.level = +f.elements.level.value;
-    settings.handicap = +f.elements.handicap.value;
-    settings.komi = parseFloat(f.elements.komi.value) || 0;
-    syncOptions();
-    newGame();
+    const choice = {
+      human: +f.elements.color.value,
+      level: +f.elements.level.value,
+      handicap: +f.elements.handicap.value,
+      komi: parseFloat(f.elements.komi.value) || 0,
+    };
+    const size = +f.elements.size.value;
+    if (size !== N && SIZES.includes(size)) { switchSize(size, { newGame: choice }); return; }
+    startNewGame(choice);
   });
+}
+
+// A new game with the New game dialog's choices.
+function startNewGame({ human, level, handicap, komi }) {
+  settings.human = [0, BLACK, WHITE].includes(human) ? human : DEFAULTS.human;
+  settings.studyFromImport = false;
+  settings.level = Math.min(LEVELS.length - 1, Math.max(0, level | 0));
+  settings.handicap = handicap >= 2 && handicap <= MAX_HANDICAP ? handicap : 0;
+  settings.komi = Number.isFinite(komi) ? komi : DEFAULTS.komi;
+  syncOptions();
+  newGame();
 }
 
 function syncOptions() {
@@ -1657,6 +1742,21 @@ function setupControls() {
   $('#btnNew').onclick = openNewGame;
   $('#btnExport').onclick = exportSGF;
   $('#btnImport').onclick = () => $('#fileInput').click();
+  $('#btnJoseki').onclick = () => $('#josekiInput').click();
+  $('#josekiInput').onchange = async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    josekiNote('Загружаю базу…');
+    try {
+      const meta = await importBook(file);
+      // Ask the browser to keep the book (and the rest of the page's data) when space runs low.
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+      if (meta.size !== N) josekiNote(`Сохранена база для доски ${meta.size}×${meta.size}: она включится на этой доске.`);
+      else { josekiNote(); render(); }
+    } catch (err) { josekiNote(`Не удалось загрузить: ${err.message}`); }
+  };
+  $('#btnJosekiDel').onclick = async () => { await removeBook(); josekiNote(); render(); };
   $('#fileInput').onchange = async e => {
     const file = e.target.files[0];
     if (file) importSGF(await file.text());
@@ -1704,6 +1804,11 @@ function setupControls() {
 
 // ------------------------------------------------------------------ boot
 
+document.title = `GoYomi · ${N}×${N}`;
+{ const b = $('.brand span'); if (b) b.textContent = `${N}×${N}`; }
+try { storage.setItem(SIZE_KEY, String(N)); } catch { /* not remembered */ }
+let pending = null;
+try { pending = JSON.parse(storage.getItem(PENDING)); storage.removeItem(PENDING); } catch { pending = null; }
 initAnnouncer($('#announcer'));
 setupControls();
 setupDialog();
@@ -1714,6 +1819,36 @@ syncOptions();
 useCoachEngine();
 afterChange();
 if (restoreScoring && restoreScoring === game.current) enterScoring(true);
+// What was asked for at the size this page was reloaded for.
+if (pending && pending.newGame) startNewGame(pending.newGame);
+else if (pending && typeof pending.sgf === 'string') importSGF(pending.sgf);
+
+// The joseki / opening book line in the settings: what is loaded for this size.
+function josekiNote(text) {
+  const m = bookMeta();
+  $('#btnJosekiDel').hidden = !m;
+  if (!text) {
+    const what = N === 9 ? 'книга дебютов' : 'база джосеки';
+    text = m ? `Загружена ${what} для ${N}×${N}: ${m.positions.toLocaleString('ru-RU')} позиций${m.comments ? `, ${m.comments.toLocaleString('ru-RU')} комментариев` : ''}.`
+      : `Для доски ${N}×${N} база не загружена. Файл: ${N === 9 ? 'opening-9.json.gz' : `joseki-${N}.json.gz`}.`;
+  }
+  $('#josekiNote').textContent = text;
+}
+loadBook().then(() => { josekiNote(); render(); }, () => josekiNote());
+
+// Offline copy of the game (sw.js), for the home screen web app. Not on file:
+// pages, and quietly skipped where the browser refuses it.
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // The built-in engine's worker starts only when first needed: start one
+  // briefly while online, so its files are in the offline copy too.
+  navigator.serviceWorker.ready.then(() => {
+    if (!navigator.onLine) return;
+    setTimeout(() => {
+      try { const warm = new Engine('warm'); setTimeout(() => { try { warm.worker.terminate(); } catch { /* gone */ } }, 8000); } catch { /* no workers here */ }
+    }, 5000);
+  });
+}
 
 // Handy for debugging from the console.
 window.dojo = {

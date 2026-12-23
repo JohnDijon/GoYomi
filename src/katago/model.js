@@ -5,7 +5,7 @@
 // Ported from Web KaTrain (src/engine/katago/binModelParser.ts,
 // loadModelV8.ts, modelV8.ts, evalV8.ts).
 // Copyright (c) 2026 Web KatRain Contributors. MIT License.
-import { AREA } from './board.js';
+import { AREA, S } from './board.js';
 import { SPATIAL, GLOBAL } from './features.js';
 
 const isSpace = b => b === 0x20 || b === 0x0a || b === 0x0d || b === 0x09;
@@ -218,13 +218,13 @@ export class Net {
   }
   bnAct(x, bn, kind) { return this.act(this.tf.add(this.tf.mul(x, bn.scale), bn.bias), kind); }
   conv(x, c) { return this.tf.conv2d(x, c.w, 1, 'same', 'NHWC', [c.dy, c.dx]); }
-  // KataGo's global pooling on a 9x9 board: mean, mean scaled by board size, max.
+  // KataGo's global pooling on an SxS board: mean, mean scaled by board size, max.
   gpool(x) {
     const tf = this.tf, mean = tf.mean(x, [1, 2]);
-    return tf.concat([mean, tf.mul(mean, (9 - 14) * 0.1), tf.max(x, [1, 2])], 1);
+    return tf.concat([mean, tf.mul(mean, (S - 14) * 0.1), tf.max(x, [1, 2])], 1);
   }
   valuePool(x) {
-    const tf = this.tf, mean = tf.mean(x, [1, 2]), b = 9 - 14;
+    const tf = this.tf, mean = tf.mean(x, [1, 2]), b = S - 14;
     return tf.concat([mean, tf.mul(mean, b * 0.1), tf.mul(mean, b * b * 0.01 - 0.1)], 1);
   }
   addBias(x, v) { return this.tf.add(x, this.tf.reshape(v, [v.shape[0], 1, 1, v.shape[1]])); }
@@ -250,7 +250,7 @@ export class Net {
       const P = this.policy, n = spatial.shape[0];
       const g1 = this.gpool(this.bnAct(this.conv(x, P.g1), P.g1BN, P.g1Act));
       const p1 = this.bnAct(this.addBias(this.conv(x, P.p1), tf.matMul(g1, P.gpoolToBias.w)), P.p1BN, P.p1Act);
-      const policy = tf.reshape(tf.slice(this.conv(p1, P.p2), [0, 0, 0, 0], [n, 9, 9, 1]), [n, AREA]);
+      const policy = tf.reshape(tf.slice(this.conv(p1, P.p2), [0, 0, 0, 0], [n, S, S, 1]), [n, AREA]);
       const pass = tf.slice(tf.matMul(g1, P.pass.w), [0, 0], [n, 1]);
 
       const V = this.value;
@@ -275,7 +275,7 @@ export class Net {
     // Disposed however the run ends, even partway through making the inputs:
     // a failing backend mustn't leak GPU memory too.
     try {
-      s = tf.tensor4d(spatial.subarray(0, rows * AREA * SPATIAL), [rows, 9, 9, SPATIAL]);
+      s = tf.tensor4d(spatial.subarray(0, rows * AREA * SPATIAL), [rows, S, S, SPATIAL]);
       g = tf.tensor2d(global.subarray(0, rows * GLOBAL), [rows, GLOBAL]);
       out = this.forward(s, g);
       data = await out.data();

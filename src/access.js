@@ -1,12 +1,14 @@
 // Helpers for finding points and for playing by keyboard or screen reader.
 // Pure functions — no DOM, testable in node.
-import { BLACK, EMPTY, PASS, parsePt, ptName } from './board.js';
+import { BLACK, EMPTY, PASS, COLS, parsePt, ptName } from './board.js';
+
+const POINT_NAME = new RegExp(`\\b([${COLS}](?:1[0-9]|[1-9]))\\b`, 'g');
 
 // Wraps the coordinates the coach mentions ("D4") in <span class="pt"
 // data-pt>, outside tags only, so hovering one can show where it is.
 export function linkPoints(html) {
   return html.split(/(<[^>]*>)/).map(part => part.startsWith('<') ? part
-    : part.replace(/\b([A-HJ][1-9])\b/g, (m, c) => `<span class="pt" data-pt="${parsePt(c)}">${c}</span>`)).join('');
+    : part.replace(POINT_NAME, (m, c) => parsePt(c) === null ? m : `<span class="pt" data-pt="${parsePt(c)}">${c}</span>`)).join('');
 }
 
 const WHY = { ko: 'ko', superko: 'it would repeat an earlier position', suicide: 'it would have no liberties', occupied: 'occupied' };

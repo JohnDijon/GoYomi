@@ -1,5 +1,5 @@
 // KataGo's board helpers for its neural-net inputs: liberty counts, pass-alive
-// area (Benson) and ladder search, on a flat 9x9 array (index y*9+x; 0 empty,
+// area (Benson) and ladder search, on a flat NxN array (index y*N+x; 0 empty,
 // 1 black, 2 white). The net was trained on exactly these features, so they
 // follow KataGo's C++ (cpp/game/board.cpp) step for step rather than reusing
 // GoYomi's own board and ladder code.
@@ -7,7 +7,9 @@
 // Ported from Web KaTrain (src/engine/katago/fastBoard.ts).
 // Copyright (c) 2026 Web KatRain Contributors. MIT License.
 
-export const S = 9, AREA = S * S, PASS_MOVE = AREA;
+import { N } from '../size.js';
+
+export const S = N, AREA = S * S, PASS_MOVE = AREA;
 export const EMPTY = 0, BLACK = 1, WHITE = 2;
 export const other = c => 3 - c;
 

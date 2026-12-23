@@ -1,19 +1,19 @@
 // Batched network evaluation for the search: fills the inputs, runs each
 // position under a random board symmetry (as KataGo does, so the net's small
 // asymmetries average out over a search), maps the outputs back and caches them.
-import { AREA } from './board.js';
+import { AREA, S } from './board.js';
 import { fillInputs, SPATIAL, GLOBAL } from './features.js';
 
-// SYM[k][p]: where point p goes under symmetry k (flat 9x9 indices).
+// SYM[k][p]: where point p goes under symmetry k (flat SxS indices).
 export const SYM = [];
 for (let k = 0; k < 8; k++) {
   const m = new Int16Array(AREA);
-  for (let y = 0; y < 9; y++) for (let x = 0; x < 9; x++) {
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     let a = x, b = y;
-    if (k & 1) a = 8 - a;
-    if (k & 2) b = 8 - b;
+    if (k & 1) a = S - 1 - a;
+    if (k & 2) b = S - 1 - b;
     if (k & 4) [a, b] = [b, a];
-    m[y * 9 + x] = b * 9 + a;
+    m[y * S + x] = b * S + a;
   }
   SYM.push(m);
 }

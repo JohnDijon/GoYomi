@@ -1,4 +1,4 @@
-// Fast 9x9 Go board used by both the game and the Monte-Carlo search.
+// Fast Go board (9x9, 13x13 or 19x19; see size.js) used by both the game and the Monte-Carlo search.
 //
 // Points are indices into a padded (N+2)x(N+2) array so neighbours never
 // need bounds checks. Stones are grouped into chains stored as circular
@@ -7,7 +7,8 @@
 // is in atari exactly when all its pseudo-liberties are the same point,
 // i.e. when sum^2 == count * sumSq (Cauchy-Schwarz equality).
 
-export const N = 9;
+import { N } from './size.js';
+export { N };
 export const W = N + 2;
 export const SIZE = W * W;
 export const EMPTY = 0, BLACK = 1, WHITE = 2, EDGE = 3;
@@ -20,12 +21,23 @@ export const ptX = p => (p % W) - 1;
 export const ptY = p => ((p / W) | 0) - 1;
 export const opp = c => 3 - c;
 
+// Star points (hoshi), as [x, y]: on the 3-3 points on 9x9, the 4-4 points
+// on bigger boards, plus the sides on 19x19 and tengen. Handicap stones go here.
+export const STAR_EDGE = N >= 13 ? 3 : 2;
+export const STAR_POINTS = [];
+{
+  const lo = STAR_EDGE, hi = N - 1 - STAR_EDGE, mid = (N - 1) / 2;
+  const lines = N >= 19 ? [lo, mid, hi] : [lo, hi];
+  for (const y of lines) for (const x of lines) STAR_POINTS.push([x, y]);
+  if (N < 19) STAR_POINTS.push([mid, mid]);
+}
+
 // All on-board points, in row order.
 export const POINTS = [];
 for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) POINTS.push(pt(x, y));
 
 // Human coordinates: columns A..J skipping I, row 1 at the bottom.
-const COLS = 'ABCDEFGHJ';
+export const COLS = 'ABCDEFGHJKLMNOPQRST'.slice(0, N);
 export function ptName(p) {
   if (p === PASS) return 'pass';
   return COLS[ptX(p)] + (N - ptY(p));
@@ -33,7 +45,7 @@ export function ptName(p) {
 export function parsePt(s) {
   s = s.trim().toUpperCase();
   if (s === 'PASS') return PASS;
-  const x = COLS.indexOf(s[0]), row = parseInt(s.slice(1), 10);
+  const x = s[0] ? COLS.indexOf(s[0]) : -1, row = parseInt(s.slice(1), 10);
   if (x < 0 || !(row >= 1 && row <= N)) return null;
   return pt(x, N - row);
 }

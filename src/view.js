@@ -1,10 +1,9 @@
 // SVG board renderer. Stateless apart from animation bookkeeping: render(s)
 // redraws every layer from a plain description of what to show.
-import { BLACK, WHITE, EMPTY, PASS, POINTS, N, pt, ptX, ptY } from './board.js';
+import { BLACK, WHITE, EMPTY, PASS, POINTS, N, COLS, STAR_POINTS, pt, ptX, ptY } from './board.js';
 
 const CELL = 100, M = 72, S = M * 2 + CELL * (N - 1);
 const X = p => M + ptX(p) * CELL, Y = p => M + ptY(p) * CELL;
-const COLS = 'ABCDEFGHJ';
 const R = 47.5;
 const RED = '#e03131', ORANGE = '#f08c00', GREEN = '#2f9e61', BLUE = '#1c7ed6';
 
@@ -29,7 +28,7 @@ export class BoardView {
       const a = M + i * CELL;
       grid += `<line x1="${M}" y1="${a}" x2="${S - M}" y2="${a}"/><line x1="${a}" y1="${M}" x2="${a}" y2="${S - M}"/>`;
     }
-    const stars = [[2, 2], [6, 2], [2, 6], [6, 6], [4, 4]]
+    const stars = STAR_POINTS
       .map(([x, y]) => `<circle cx="${M + x * CELL}" cy="${M + y * CELL}" r="9"/>`).join('');
     let coords = '';
     for (let i = 0; i < N; i++) {
@@ -38,7 +37,7 @@ export class BoardView {
       coords += `<text data-row="${i}" x="${M * 0.4}" y="${a}">${N - i}</text><text data-row="${i}" x="${S - M * 0.4}" y="${a}">${N - i}</text>`;
     }
     el.innerHTML = `
-<svg class="board-svg" viewBox="0 0 ${S} ${S}" role="application" tabindex="0" aria-label="Go board, 9 by 9. Arrow keys move the cursor, Enter plays.">
+<svg class="board-svg" viewBox="0 0 ${S} ${S}" role="application" tabindex="0" aria-label="Go board, ${N} by ${N}. Arrow keys move the cursor, Enter plays.">
   <defs>
     <linearGradient id="gWood" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#e8c178"/><stop offset="0.5" stop-color="#dcb066"/><stop offset="1" stop-color="#cf9f55"/>

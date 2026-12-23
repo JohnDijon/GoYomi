@@ -47,5 +47,5 @@ test('explanations mention the ladder', () => {
   const after = before.clone();
   after.play(pt(5, 4)); // F5 — atari, white can only run into the ladder
   const text = describe(boardFacts(before, after, pt(5, 4)), { level: 'improving', mover: BLACK, you: BLACK }).join(' ');
-  assert.match(text, /ladder/);
+  assert.match(text, /лесенк/);
 });

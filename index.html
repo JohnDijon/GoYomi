@@ -27,6 +27,12 @@
 <link rel="icon" type="image/png" sizes="32x32" href="icon-32.png">
 <link rel="icon" type="image/png" sizes="512x512" href="icon.png">
 <link rel="apple-touch-icon" href="icon-180.png">
+<!-- Home screen web app (iPhone: Share > Add to Home Screen): own window, own storage, works offline (sw.js) -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="GoYomi">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="stylesheet" href="style.css">
 <script type="module" src="src/app.js"></script>
 </head>
@@ -143,6 +149,12 @@
           <input type="file" id="fileInput" accept=".sgf,text/plain" hidden>
         </div>
         <small class="muted help save-note" id="saveNote" role="status" hidden></small>
+        <div class="row">
+          <button id="btnJoseki">Загрузить базу джосеки</button>
+          <button id="btnJosekiDel" hidden>Удалить базу</button>
+          <input type="file" id="josekiInput" hidden>
+        </div>
+        <small class="muted help" id="josekiNote" role="status"></small>
       </div>
     </section>
 
@@ -208,6 +220,11 @@
       <div id="levelList" class="levels"></div>
     </fieldset>
     <fieldset class="row">
+      <label>Board
+        <select name="size">
+          <option value="9">9×9</option><option value="13">13×13</option><option value="19">19×19</option>
+        </select>
+      </label>
       <label>Handicap stones
         <select name="handicap">
           <option value="0">None</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option>

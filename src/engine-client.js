@@ -1,6 +1,6 @@
 // Main-thread handle to an engine worker. search() returns a promise for the
 // final results and streams progress; starting a new search cancels the old one.
-import { BLACK } from './board.js';
+import { BLACK, N } from './board.js';
 
 export class Engine {
   constructor(name) {
@@ -15,7 +15,7 @@ export class Engine {
   // can never start isn't rebuilt in a loop. Messages and errors from a
   // replaced worker are ignored.
   start() {
-    const worker = this.worker = new Worker(new URL('./engine-worker.js', import.meta.url), { type: 'module' });
+    const worker = this.worker = new Worker(new URL(`./engine-worker.js?size=${N}`, import.meta.url), { type: 'module' });
     this.failed = false;
     const mine = () => this.worker === worker && !this.failed;
     worker.onmessage = e => { if (mine()) this.onMessage(e.data); };
@@ -167,7 +167,7 @@ export class KataWorker {
   // worker's heartbeat keeps searches that report nothing from looking silent,
   // so in normal play the longest silence is one network run.
   constructor({ startupMs = 60000, stallMs = 30000 } = {}) {
-    this.worker = new Worker(new URL('./katago-worker.js', import.meta.url), { type: 'module' });
+    this.worker = new Worker(new URL(`./katago-worker.js?size=${N}`, import.meta.url), { type: 'module' });
     this.engines = new Map();
     this.info = null;
     this.dead = false;       // failed: searches end at once

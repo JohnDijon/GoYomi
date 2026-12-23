@@ -9,6 +9,7 @@
 import { parseModel, Net } from './katago/model.js';
 import { Evaluator } from './katago/evaluator.js';
 import { KataSearch } from './katago/search.js';
+import { AREA } from './katago/board.js';
 import { buildPosition } from './recipe.js';
 import { Scheduler } from './katago/scheduler.js';
 import { chooseBackend } from './katago/backends.js';
@@ -49,8 +50,9 @@ async function load(only) {
   });
   if (!best) throw new Error('no TensorFlow.js backend works here');
   if (!await tf.setBackend(best.backend)) throw new Error(`can't switch back to ${best.backend}`);
-  // About 1.9 KB a cached position: 15k is ~30 MB, fine on phones, and still covers a game's reads.
-  sched.evaluator = new Evaluator(best.net, { maxBatch: best.batch, cacheSize: 15000 });
+  // About 1.9 KB a cached position on 9x9: 15k is ~30 MB, fine on phones, and still
+  // covers a game's reads. Bigger boards keep fewer positions in the same memory.
+  sched.evaluator = new Evaluator(best.net, { maxBatch: best.batch, cacheSize: Math.round(15000 * 81 / AREA) });
   return { backend: best.backend, rate: best.rate, batch: best.batch };
 }
 

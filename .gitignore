@@ -4,3 +4,9 @@ dist/
 docs/superpowers/
 local/
 .superpowers/
+
+# Joseki / opening books (imported in the app; the 19x19 one holds Kogo's Joseki Dictionary text, private use only)
+joseki-*.json
+joseki-*.json.gz
+opening-*.json
+opening-*.json.gz
