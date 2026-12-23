@@ -1820,9 +1820,9 @@ setupControls();
 setupDialog();
 if (!load()) game = new Game({ komi: settings.komi, handicap: settings.handicap });
 setSoundEnabled(settings.sound);
-// The Settings card folds away; it stays as the player last left it.
-{
-  const card = $('#settingsCard'), KEY = 'goYomi.settingsOpen';
+// The Settings and Show on board cards fold away; each stays as the player last left it.
+for (const [id, KEY] of [['#settingsCard', 'goYomi.settingsOpen'], ['#showCard', 'goYomi.showOpen']]) {
+  const card = $(id);
   try { card.open = storage.getItem(KEY) === '1'; } catch { /* closed */ }
   card.ontoggle = () => { try { storage.setItem(KEY, card.open ? '1' : '0'); } catch { /* not remembered */ } };
 }
