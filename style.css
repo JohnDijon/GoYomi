@@ -162,6 +162,11 @@ button.on:hover:not(:disabled) { background: #ffeca6; }
 .card { background: var(--card); border-radius: 14px; padding: 14px 16px; box-shadow: var(--shadow); }
 .coach { min-height: 300px; } /* room for a typical comment from the start; it grows from there (holdCoachHeight) */
 .card h2 { font-size: 15px; margin: 0 0 10px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.settings-card > summary { cursor: pointer; list-style: none; }
+.settings-card > summary::-webkit-details-marker { display: none; }
+.settings-card > summary h2::after { content: '▸'; color: var(--muted, #888); }
+.settings-card[open] > summary h2::after { content: '▾'; }
+.settings-card:not([open]) > summary h2 { margin: 0; }
 
 .winbar {
   position: relative; height: 26px; border-radius: 8px; overflow: hidden;
@@ -246,11 +251,6 @@ button.on:hover:not(:disabled) { background: #ffeca6; }
 .settings .save-note { margin-top: 0; color: var(--warn); }
 .settings .row { display: flex; gap: 8px; }
 
-.learn details { border-top: 1px solid var(--line); padding: 8px 0; }
-.learn details:first-of-type { border-top: 0; padding-top: 0; }
-.learn summary { cursor: pointer; font-weight: 600; }
-.learn p, .learn ul { margin: 6px 0; font-size: 14px; }
-.learn ul { padding-left: 20px; }
 .credits { font-size: 12px; line-height: 1.5; color: var(--muted); text-align: center; padding: 0 8px; }
 .credits a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .credits a:hover { color: var(--accent); }

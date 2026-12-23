@@ -67,6 +67,14 @@ export async function removeBook() {
 
 export const bookMeta = () => book && book.meta;
 
+// The board sizes that have a book saved on this device, smallest first.
+export async function savedSizes() {
+  try {
+    const keys = await dbDo('readonly', s => s.getAllKeys());
+    return keys.map(k => +String(k).replace('size', '')).filter(n => n > 0).sort((x, y) => x - y);
+  } catch { return []; }
+}
+
 // --- geometry (x, y from the top left, as board.js) -------------------------------
 
 const name = (x, y) => COLS[x] + (N - y);

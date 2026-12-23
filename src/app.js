@@ -12,7 +12,7 @@ import { linkPoints, pointReadout, movePhrase, plainText, positionPhrase, result
 import { initAnnouncer, announce, speak, hush, setSpeech, repeatLast, speechAvailable } from './announce.js';
 import { renderGraph } from './graph.js';
 import { safeStorage } from './storage.js';
-import { loadBook, importBook, removeBook, bookMeta, bookFor, bookLines } from './joseki.js';
+import { loadBook, importBook, removeBook, bookMeta, savedSizes, bookFor, bookLines } from './joseki.js';
 import { stoneSound, playSound, setSoundEnabled, SOUNDS, ZZFXSound } from './sound.js';
 
 const $ = s => document.querySelector(s);
@@ -51,7 +51,8 @@ const DEFAULTS = {
   studyFromImport: false,    // study mode came from loading a game, not from New game
   coachFor: 'auto',
   speak: false,
-  sound: true,
+  sound: false,
+  soundOffDefault: true,     // set once sound became off by default: older saves had it on
   shortcuts: true,           // single-letter keyboard shortcuts (L, A, H, P…); can be turned off (WCAG 2.1.4)
   show: { liberties: true, atari: true, territory: false, preview: true, feedback: true, hints: false, numbers: false },
 };
@@ -1481,6 +1482,8 @@ function load() {
     const d = JSON.parse(storage.getItem(STORE) || (OLD_STORE && storage.getItem(OLD_STORE)));
     if (!d) return false;
     settings = { ...structuredClone(DEFAULTS), ...d.settings, show: { ...DEFAULTS.show, ...(d.settings && d.settings.show) } };
+    // Sound is off by default now: switch it off once for saves from before that.
+    if (!(d.settings && d.settings.soundOffDefault)) settings.sound = false;
     settings.level = Math.min(LEVELS.length - 1, Math.max(0, settings.level | 0));
     // Quick / Normal / Deep were 8k / 24k / 80k before the coach read each position in one tree.
     settings.coachPlayouts = { 8000: 16000, 24000: 48000, 80000: 120000 }[settings.coachPlayouts] || settings.coachPlayouts;
@@ -1744,17 +1747,20 @@ function setupControls() {
   $('#btnImport').onclick = () => $('#fileInput').click();
   $('#btnJoseki').onclick = () => $('#josekiInput').click();
   $('#josekiInput').onchange = async e => {
-    const file = e.target.files[0];
+    // Several files may be picked at once (one per board size); each is kept for its own size.
+    const files = [...e.target.files];
     e.target.value = '';
-    if (!file) return;
-    josekiNote('Загружаю базу…');
-    try {
-      const meta = await importBook(file);
-      // Ask the browser to keep the book (and the rest of the page's data) when space runs low.
-      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-      if (meta.size !== N) josekiNote(`Сохранена база для доски ${meta.size}×${meta.size}: она включится на этой доске.`);
-      else { josekiNote(); render(); }
-    } catch (err) { josekiNote(`Не удалось загрузить: ${err.message}`); }
+    if (!files.length) return;
+    const done = [], failed = [];
+    for (const [i, file] of files.entries()) {
+      josekiNote(files.length > 1 ? `Загружаю базы… (${i + 1} из ${files.length})` : 'Загружаю базу…');
+      try { done.push((await importBook(file)).size); } catch (err) { failed.push(`${file.name}: ${err.message}`); }
+    }
+    // Ask the browser to keep the books (and the rest of the page's data) when space runs low.
+    if (done.length && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    if (done.includes(N)) render();
+    await josekiNote();
+    if (failed.length) $('#josekiNote').textContent = `Не удалось загрузить: ${failed.join(' ')} ` + $('#josekiNote').textContent;
   };
   $('#btnJosekiDel').onclick = async () => { await removeBook(); josekiNote(); render(); };
   $('#fileInput').onchange = async e => {
@@ -1814,6 +1820,12 @@ setupControls();
 setupDialog();
 if (!load()) game = new Game({ komi: settings.komi, handicap: settings.handicap });
 setSoundEnabled(settings.sound);
+// The Settings card folds away; it stays as the player last left it.
+{
+  const card = $('#settingsCard'), KEY = 'goYomi.settingsOpen';
+  try { card.open = storage.getItem(KEY) === '1'; } catch { /* closed */ }
+  card.ontoggle = () => { try { storage.setItem(KEY, card.open ? '1' : '0'); } catch { /* not remembered */ } };
+}
 setSpeech(settings.speak);
 syncOptions();
 useCoachEngine();
@@ -1823,16 +1835,21 @@ if (restoreScoring && restoreScoring === game.current) enterScoring(true);
 if (pending && pending.newGame) startNewGame(pending.newGame);
 else if (pending && typeof pending.sgf === 'string') importSGF(pending.sgf);
 
-// The joseki / opening book line in the settings: what is loaded for this size.
-function josekiNote(text) {
+// The joseki / opening book line in the settings: what is loaded for this
+// size, and which other sizes have a book saved on this device.
+async function josekiNote(text) {
   const m = bookMeta();
   $('#btnJosekiDel').hidden = !m;
-  if (!text) {
-    const what = N === 9 ? 'книга дебютов' : 'база джосеки';
-    text = m ? `Загружена ${what} для ${N}×${N}: ${m.positions.toLocaleString('ru-RU')} позиций${m.comments ? `, ${m.comments.toLocaleString('ru-RU')} комментариев` : ''}.`
-      : `Для доски ${N}×${N} база не загружена. Файл: ${N === 9 ? 'opening-9.json.gz' : `joseki-${N}.json.gz`}.`;
-  }
-  $('#josekiNote').textContent = text;
+  $('#btnJosekiDel').textContent = `Удалить базу ${N}×${N}`;
+  const what = N === 9 ? 'книга дебютов' : 'база джосеки';
+  const here = m ? `Для ${N}×${N} загружена ${what}: ${m.positions.toLocaleString('ru-RU')} позиций${m.comments ? `, ${m.comments.toLocaleString('ru-RU')} комментариев` : ''}.`
+    : `Для доски ${N}×${N} база не загружена. Файл: ${N === 9 ? 'opening-9.json.gz' : `joseki-${N}.json.gz`}.`;
+  if (text === undefined || text === null) {
+    $('#josekiNote').textContent = here;
+    const sizes = await savedSizes();
+    const all = sizes.length ? `На устройстве сохранены базы: ${sizes.map(n => `${n}×${n}`).join(', ')}.` : '';
+    $('#josekiNote').textContent = [here, all].filter(Boolean).join(' ');
+  } else $('#josekiNote').textContent = text;
 }
 loadBook().then(() => { josekiNote(); render(); }, () => josekiNote());
 
