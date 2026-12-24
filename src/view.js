@@ -268,6 +268,11 @@ export class BoardView {
           `<text x="${X(mv.move)}" y="${Y(mv.move) + 2}" class="stone-num" fill="${i === 0 ? (s.pvAccent || GREEN) : ink(mv.color)}" font-size="42">${i + 1}</text>`;
       });
     }
+    if (s.area) {
+      // A problem hint: the area where the answer is.
+      const [x0, y0, x1, y1] = s.area;
+      hints += `<rect class="hint-area" x="${M + x0 * CELL - CELL / 2}" y="${M + y0 * CELL - CELL / 2}" width="${(x1 - x0 + 1) * CELL}" height="${(y1 - y0 + 1) * CELL}" rx="36" fill="${GREEN}" fill-opacity="0.16" stroke="${GREEN}" stroke-width="8" stroke-dasharray="22 14"/>`;
+    }
     if (s.locate != null && s.locate !== PASS) {
       hints += `<circle class="locate" cx="${X(s.locate)}" cy="${Y(s.locate)}" r="${R + 8}" fill="none" stroke="${BLUE}" stroke-width="8" stroke-dasharray="4 12" stroke-linecap="round"/>`;
     }

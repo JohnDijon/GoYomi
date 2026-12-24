@@ -5,8 +5,8 @@ import { SIZES, SIZE_KEY } from './size.js';
 import { Game, reasonText, colorName, MAX_HANDICAP } from './game.js';
 import { Engine, EnginePool, KataWorker, KataEngine, KataPool, MIN_RATE, effort } from './engine-client.js';
 import { LEVELS, LEVEL_BATCH, nextLevel, keyMoments, skippedPoint, topChoices, earlyPass, chooseMove, chooseKataMove, shouldPass, estimateDead, gradeMove, reviewNeeded, entryFor, preferUsefulMove, readRecipe, workKey, gradesMove, GRADES, threats, describeScore } from './coach.js';
-import { boardFacts, cachedFacts } from './explain.js';
-import { COACH_FOR, resolveLevel, gradeLabel, levelGrade, verdict, describe, describeNote, atariWarnings, ignoreNote, hintReason, regionIn, hideAnswer, mistakeLines, missedLine, mistakeReport, plural as ruPlural } from './wording.js';
+import { boardFacts, cachedFacts, shapeFacts } from './explain.js';
+import { COACH_FOR, resolveLevel, gradeLabel, levelGrade, verdict, describe, describeNote, atariWarnings, ignoreNote, hintReason, regionIn, hideAnswer, mistakeLines, missedLine, mistakeReport, formShort, plural as ruPlural } from './wording.js';
 import { BoardView } from './view.js';
 import { linkPoints, pointReadout, movePhrase, plainText, positionPhrase, resultPhrase } from './access.js';
 import { initAnnouncer, announce, speak, hush, setSpeech, repeatLast, speechAvailable } from './announce.js';
@@ -14,7 +14,7 @@ import { renderGraph } from './graph.js';
 import { safeStorage } from './storage.js';
 import { loadBook, importBook, removeBook, bookMeta, savedSizes, bookFor, bookLines } from './joseki.js';
 import { LEVELS as DRILL_LEVELS, INTERVALS, difficultyOf, schedule as drillSchedule, pickQueue, problemId, addProblem, problemsFor, saveProblem, tsProgress, tsSave } from './trainer.js';
-import { loadProblems, problemsMeta, allProblems, setupOf, sgfPt, ptSgf, stepInto, replyOf, answerLine, tsQueue, levelKey, TAGS, tagName, logTry, tagStats, levelAdvice as tsLevelAdvice } from './tsumego.js';
+import { loadProblems, problemsMeta, allProblems, setupOf, sgfPt, ptSgf, stepInto, replyOf, answerLine, tsQueue, levelKey, TAGS, tagName, logTry, tagStats, levelAdvice as tsLevelAdvice, hintArea, nearRight } from './tsumego.js';
 import { stoneSound, playSound, setSoundEnabled, SOUNDS, ZZFXSound } from './sound.js';
 
 const $ = s => document.querySelector(s);
@@ -975,6 +975,7 @@ function renderBoard() {
   else if (!ts) s.hover = hoverInfo();
   s.coord = hoverPt; // the point under the pointer or keyboard cursor, stone or not
   if (locatePt !== null) s.locate = locatePt;
+  if (ts && ts.hint && ts.nodes && !ts.busy) s.area = ts.hint.area;
   view.render(s);
 }
 
@@ -1803,7 +1804,7 @@ function setupControls() {
     const b = e.target.closest('[data-drill]');
     if (!b) return;
     const act = b.dataset.drill;
-    if (ts) ({ retry: tsReset, show: tsShow, next: tsNext, exit: () => exitTs() })[act]();
+    if (ts) ({ hint: tsHint, retry: tsReset, show: tsShow, next: tsNext, exit: () => exitTs() })[act]();
     else if (drill) { if (act === 'next') nextProblem(); else exitDrill(); }
   };
   $('#btnTs').onclick = () => startTs();
@@ -2101,7 +2102,7 @@ function openTs() {
   stopCoach();
   resetCoachHeight();
   game = new Game({ komi: 0, setup: setupOf(p) });
-  Object.assign(ts, { p, start: game.current, nodes: p.tree, depth: 0, text: null, result: null, outcome: null, busy: false, timer: 0, right: false });
+  Object.assign(ts, { p, start: game.current, nodes: p.tree, depth: 0, text: null, result: null, outcome: null, busy: false, timer: 0, right: false, hint: null, helped: false, almost: false });
   settings.human = BLACK;
   mode = 'play'; scoring = null; resigned = 0; peek = null; armed = null; hintOn = false;
   passWarned = null; locatePt = null; threat = null; scout.cancel();
@@ -2124,11 +2125,34 @@ function tsResult(outcome) {
   ts.outcome = outcome;
   ts.nodes = null;
   if (ts.result) return;
-  ts.result = outcome;
+  // Solved after a hint counts as helped; with an "almost" move it comes back
+  // tomorrow without losing its box, and the statistics don't count it a miss.
+  const helped = outcome === 'solved' && ts.helped, almost = outcome === 'solved' && !ts.helped && ts.almost;
+  ts.result = helped ? 'helped' : almost ? 'almost' : outcome;
+  const clean = ts.result === 'solved';
   tsProgress().then(all => {
     const old = all.find(r => r.id === ts.p.id) || { id: ts.p.id, box: 0 };
-    return tsSave(logTry(drillSchedule(old, outcome === 'solved'), outcome === 'solved'));
+    let rec = drillSchedule(old, clean);
+    if (almost) rec = { ...rec, box: old.box || 0 };
+    return tsSave(logTry(rec, clean || almost));
   }).then(() => tsNote()).catch(() => {});
+}
+
+// A hint: the area of the answer on the board, and what kind of move it is.
+function tsHint() {
+  if (!ts.nodes || ts.busy) return;
+  const main = ts.nodes.find(k => k[2] === 'R');
+  if (!main) return;
+  const p = sgfPt(main[0]), before = game.current.board, after = before.clone();
+  after.play(p);
+  const what = formShort(shapeFacts(before, after, p).find(f => f.type === 'form'));
+  ts.helped = true;
+  ts.hint = {
+    area: hintArea(main[0]),
+    text: `Подсказка: верный ход — в зелёной области${what ? `, по форме это ${what}` : ''}.` +
+      (main[4] ? ` Вариант словаря: «${main[4]}».` : ''),
+  };
+  render();
 }
 
 // Plays moves one by one (the opponent's answer, a refutation, the answer line).
@@ -2150,8 +2174,14 @@ function tsClick(p) {
   if (!ts.nodes) { flash('Нажмите «Ещё раз» или «Следующая задача».'); return; }
   const r = game.check(p);
   if (!r.ok) { flash(reasonText(r.reason), 'bad'); return; }
-  const first = ts.depth === 0, n = stepInto(ts.nodes, ptSgf(p));
-  tsPlay(ptSgf(p));
+  const first = ts.depth === 0;
+  let n = stepInto(ts.nodes, ptSgf(p));
+  // Joseki: a move next to a right one is "almost" — the exact move is played
+  // instead, and the line goes on.
+  const near = !n && ts.p.coll === 'joseki19' ? nearRight(ts.nodes, ptSgf(p)) : null;
+  if (near) n = near;
+  ts.hint = null;
+  tsPlay(n === near && near ? near[0] : ptSgf(p));
   ts.depth += 2;
   // The move's own explanation (problems have them on the first moves, joseki
   // drills on every move); otherwise the first move's stays up.
@@ -2168,6 +2198,10 @@ function tsClick(p) {
     return;
   }
   ts.right = true;
+  if (near) {
+    ts.almost = true;
+    ts.text = `Почти! Точный ход — ${ptName(sgfPt(near[0]))}, рядом с вашим ${ptName(p)}: играем его и продолжаем.${near[3] ? ` ${near[3]}` : ''}`;
+  }
   const reply = replyOf(n);
   if (!reply) { tsResult('solved'); render(); return; }
   tsAuto([reply[0]], () => {
@@ -2180,7 +2214,7 @@ function tsReset() {
   if (!ts) return;
   clearTimeout(ts.timer);
   game.goTo(ts.start);
-  Object.assign(ts, { nodes: ts.p.tree, depth: 0, text: null, outcome: null, busy: false, right: false });
+  Object.assign(ts, { nodes: ts.p.tree, depth: 0, text: null, outcome: null, busy: false, right: false, hint: null, almost: false });
   render();
 }
 
@@ -2217,8 +2251,10 @@ function tsStatus() {
   if (ts.outcome === 'missed') return `Неверно.${more}`;
   if (ts.outcome === 'solved') return `Решено!${more}`;
   if (ts.outcome === 'shown') return ts.busy ? 'Показываю ответ…' : `Ответ показан.${more}`;
-  if (ts.busy) return ts.right ? 'Верно! Ход белых…' : 'Ход белых…';
-  if (ts.nodes && ts.right) return `Верно, продолжайте: ход чёрных.${more}`;
+  const almost = ts.text && ts.text.startsWith('Почти!');
+  if (ts.busy) return almost ? 'Почти! Ход белых…' : ts.right ? 'Верно! Ход белых…' : 'Ход белых…';
+  if (ts.nodes && ts.right) return `${almost ? 'Почти' : 'Верно'}, продолжайте: ход чёрных.${more}`;
+  if (ts.nodes && ts.hint) return 'Подсказка: ход в зелёной области.';
   return ts.nodes ? 'Задача: ход чёрных.' : 'Задача: нажмите «Ещё раз» или «Следующая задача».';
 }
 
@@ -2228,6 +2264,7 @@ function renderTs(bar) {
   let html = `<h2>${p.coll === 'joseki19' ? 'Джосеки' : 'Задачи'} <span class="muted small">${lv ? tsLevelName(lv) : ''}${ts.tag && ts.tag !== 'all' ? ` · ${tagName(ts.tag)}` : ''} · ${ts.index + 1} из ${ts.queue.length}</span></h2>`;
   if (p.name) html += `<p class="muted small">Вариант словаря: ${p.name}</p>`;
   html += `<p><b>${p.task}</b></p>`;
+  if (ts.hint && ts.nodes) html += `<p class="ts-hint">${ts.hint.text}</p>`;
   if (ts.text) html += `<p>${linkPoints(ts.text)}</p>`;
   if (ts.outcome === 'solved') html += '<p><b>Задача решена!</b></p>';
   // The topics only once the problem is over: before, they would hint at the answer.
@@ -2235,10 +2272,12 @@ function renderTs(bar) {
   if (p.disputed && ts.outcome) html += '<p class="muted small">Спорная задача: KataGo оценивает позицию иначе, чем сборник, — ответ сборника может быть не единственным или не лучшим.</p>';
   if (ts.result && ts.outcome && !ts.busy) {
     html += `<p class="muted">${ts.result === 'solved' ? 'С первой попытки: задача вернётся позже, через растущий промежуток.'
-      : ts.result === 'helped' ? 'С подсказкой: задача вернётся завтра.' : 'Не с первой попытки: задача вернётся завтра.'}</p>`;
+      : ts.result === 'helped' ? 'С подсказкой: задача вернётся завтра.'
+      : ts.result === 'almost' ? 'Почти: задача вернётся завтра, ошибкой это не считается.' : 'Не с первой попытки: задача вернётся завтра.'}</p>`;
   }
   const last = ts.index + 1 >= ts.queue.length;
-  html += `<div class="row"><button data-drill="retry">Ещё раз</button><button data-drill="show">Показать ответ</button>` +
+  const hint = ts.nodes && !ts.busy && !ts.hint ? '<button data-drill="hint">Подсказка</button>' : '';
+  html += `<div class="row">${hint}<button data-drill="retry">Ещё раз</button><button data-drill="show">Показать ответ</button>` +
     `<button data-drill="next">${last ? 'Закончить' : 'Следующая задача'}</button><button data-drill="exit">Выйти</button></div>`;
   setHTML(bar, html);
 }

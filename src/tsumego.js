@@ -7,7 +7,7 @@
 // know (default: it doesn't solve the problem). The player's move is checked
 // against the tree, the opponent's answer is the first child, and progress
 // comes back by spaced repetition (trainer.js).
-import { BLACK, WHITE, pt, ptX, ptY } from './board.js';
+import { BLACK, WHITE, N, pt, ptX, ptY } from './board.js';
 import { readStored } from './joseki.js';
 
 let coll = null;
@@ -46,6 +46,24 @@ export function answerLine(tree) {
     out.push(n[0]);
     nodes = n[1];
   }
+}
+
+// The hint's area: a square of `size` points holding the answer (SGF point),
+// not always centred on it, kept on the board. [x0, y0, x1, y1].
+export function hintArea(move, size = 5, n = N) {
+  const x = move.charCodeAt(0) - 97, y = move.charCodeAt(1) - 97, half = size >> 1;
+  const dx = ((x * 7 + y * 3) % 3) - 1, dy = ((x * 5 + y * 11) % 3) - 1;
+  const fit = c => Math.max(0, Math.min(n - size, c - half));
+  const x0 = fit(x + dx), y0 = fit(y + dy);
+  return [x0, y0, x0 + size - 1, y0 + size - 1];
+}
+
+// A right answer next to move (one point away, diagonals too), when move itself
+// isn't in the tree: joseki drills count such a move as "almost".
+export function nearRight(nodes, move) {
+  const x = move.charCodeAt(0) - 97, y = move.charCodeAt(1) - 97;
+  return nodes.find(n => n[2] === 'R' && n[0] !== move &&
+    Math.max(Math.abs(n[0].charCodeAt(0) - 97 - x), Math.abs(n[0].charCodeAt(1) - 97 - y)) <= 1) || null;
 }
 
 // Topics a problem can carry (its `tags`, set by the problem tools from what the

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { stepInto, replyOf, answerLine, tsQueue, levelKey, sgfPt, ptSgf, logTry, LOG, tagStats, levelAdvice, tagName } from '../src/tsumego.js';
+import { stepInto, replyOf, answerLine, tsQueue, levelKey, sgfPt, ptSgf, logTry, LOG, tagStats, levelAdvice, tagName, hintArea, nearRight } from '../src/tsumego.js';
 
 // Black C17 lives (White B19, Black B17); Black B19 fails (White C17).
 const TREE = [
@@ -88,4 +88,24 @@ test('joseki drills: their topics have names and count in the statistics', () =>
   const progress = [{ id: 'j1', box: 1, due: 0, log: [[now - 1000, 1], [now - 900, 0], [now - 800, 0]] }];
   const st = tagStats(ps, progress, { now });
   assert.deepEqual(st.map(s => [s.key, s.tries, s.ok]), [['jk-hoshi', 3, 1], ['jk-trap', 3, 1]]);
+});
+
+test('hintArea: a 5x5 square on the board that holds the answer', () => {
+  for (const m of ['aa', 'ss', 'pd', 'qc', 'jj', 'sa', 'as']) {
+    const [x0, y0, x1, y1] = hintArea(m, 5, 19), x = m.charCodeAt(0) - 97, y = m.charCodeAt(1) - 97;
+    assert.equal(x1 - x0, 4); assert.equal(y1 - y0, 4);
+    assert.ok(x0 >= 0 && y0 >= 0 && x1 <= 18 && y1 <= 18, m);
+    assert.ok(x0 <= x && x <= x1 && y0 <= y && y <= y1, m);
+  }
+});
+
+test('nearRight: a right answer one point away, never a wrong one or the move itself', () => {
+  const nodes = [['pc', [], 'W', 'плохо'], ['qd', [], 'R', 'верно'], ['oc', [], 'R', 'тоже']];
+  assert.equal(nearRight(nodes, 'qe')[0], 'qd');   // below
+  assert.equal(nearRight(nodes, 're')[0], 'qd');   // diagonal
+  assert.equal(nearRight(nodes, 'nb')[0], 'oc');
+  assert.equal(nearRight(nodes, 'qf'), null);      // two points away
+  assert.equal(nearRight(nodes, 'qd'), null);      // not the move itself; oc is two points away
+  assert.equal(nearRight(nodes, 'pd')[0], 'qd');   // next to pc (wrong) and qd (right): the right one
+  assert.equal(nearRight([['pc', [], 'W', null]], 'pd'), null);
 });

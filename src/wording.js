@@ -161,6 +161,8 @@ const FORMS = {
   approach: { title: f => `Подход к углу (какари) к камню соперника на ${P(f.at)}`, plus: () => 'не даёт спокойно закрыть угол и начинает борьбу за прилегающую сторону', minus: () => 'подходящий камень пока один, и ему ещё нужно устроиться' },
   extension: { title: f => `Раскрытие вдоль стороны (хираки) на ${f.gap} ${plural(f.gap, 'пункт', 'пункта', 'пунктов')} от камня на ${P(f.at)}`, plus: () => 'даёт группе базу на стороне, где ей легче жить, и намечает территорию', minus: f => f.gap >= 4 ? 'раскрытие широкое — соперник может вторгнуться в промежуток' : null },
 };
+// A named shape in a few words, or null (the problem hints use it).
+export const formShort = f => (f && FORM_SHORT[f.name] ? FORM_SHORT[f.name](f) : null);
 const formPlus = f => FORMS[f.name] && FORMS[f.name].plus(f);
 const formMinus = f => FORMS[f.name] && FORMS[f.name].minus(f);
 // What the check of the shape's weak point (explain.js weaknessFacts, kind
