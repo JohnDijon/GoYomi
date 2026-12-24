@@ -1004,7 +1004,7 @@ function openingTip() {
 function renderBadge() {
   const el = $('#coachBadge'), cur = game.current;
   const node = !settings.human ? cur : [cur, cur.parent].find(n => n && n.parent && n.color === settings.human);
-  const shows = settings.coach && settings.show.feedback && mode === 'play' && node && node.parent && isGraded(node);
+  const shows = !ts && settings.coach && settings.show.feedback && mode === 'play' && node && node.parent && isGraded(node);
   if (!shows) { el.hidden = true; return; }
   const pt = node.move === PASS ? 'pass' : ptName(node.move);
   const shown = node.grade && levelGrade(node.grade, coachLevel(), factsFor(node));
@@ -1461,10 +1461,11 @@ function renderStatus() {
     // Short, so the line never wraps further and moves the controls below it.
     const earlier = node.children.length ? 'Earlier position · ' : '';
     const c = node.board.toPlay;
-    text = ts ? (ts.busy ? 'Ход белых…' : ts.nodes ? 'Задача: ход чёрных.' : 'Задача: нажмите «Ещё раз» или «Следующая задача».')
+    text = ts ? tsStatus()
       : earlier + (drill ? (c === settings.human ? `Задача: найдите ход ${c === BLACK ? 'чёрных' : 'белых'}.` : 'Тренажёр: разберите ход ниже или перейдите к следующей задаче.')
       : !settings.human ? `${colorName(c)} to play.` : c === settings.human ? `Your move (${colorName(c)}).` : `AI's move (${colorName(c)}).`);
   }
+  if (ts && !kind && ts.outcome === 'missed') kind = 'bad';
   if (el.textContent !== text) el.textContent = text; // aria-live: don't re-announce on every hover
   el.className = `message ${kind}`;
 }
@@ -1715,6 +1716,8 @@ function setupControls() {
   $('#optFindYourself').onchange = e => { settings.findYourself = e.target.checked; save(); render(); };
   $('#optLadder').onchange = e => { settings.ladder = e.target.checked; save(); render(); };
   $('#coachBadge').onclick = () => $('.coach').scrollIntoView({ behavior: scrollMotion(), block: 'start' });
+  // In problem mode the line under the board points to the explanation: a tap goes there.
+  $('#message').onclick = () => { if (ts && ts.text) $('#drillBar').scrollIntoView({ behavior: scrollMotion(), block: 'start' }); };
   $('#optShortcuts').onchange = e => { settings.shortcuts = e.target.checked; save(); };
   $('#optSound').onchange = e => { settings.sound = e.target.checked; setSoundEnabled(settings.sound); save(); if (settings.sound) playSound('stone'); };
   $('#optSpeak').onchange = e => { settings.speak = e.target.checked; setSpeech(settings.speak); save(); announce(settings.speak ? 'Speech on.' : 'Speech off.'); };
@@ -2098,7 +2101,7 @@ function openTs() {
   stopCoach();
   resetCoachHeight();
   game = new Game({ komi: 0, setup: setupOf(p) });
-  Object.assign(ts, { p, start: game.current, nodes: p.tree, depth: 0, text: null, result: null, outcome: null, busy: false, timer: 0 });
+  Object.assign(ts, { p, start: game.current, nodes: p.tree, depth: 0, text: null, result: null, outcome: null, busy: false, timer: 0, right: false });
   settings.human = BLACK;
   mode = 'play'; scoring = null; resigned = 0; peek = null; armed = null; hintOn = false;
   passWarned = null; locatePt = null; threat = null; scout.cancel();
@@ -2164,6 +2167,7 @@ function tsClick(p) {
     if (line.length) tsAuto(line); else render();
     return;
   }
+  ts.right = true;
   const reply = replyOf(n);
   if (!reply) { tsResult('solved'); render(); return; }
   tsAuto([reply[0]], () => {
@@ -2176,7 +2180,7 @@ function tsReset() {
   if (!ts) return;
   clearTimeout(ts.timer);
   game.goTo(ts.start);
-  Object.assign(ts, { nodes: ts.p.tree, depth: 0, text: null, outcome: null, busy: false });
+  Object.assign(ts, { nodes: ts.p.tree, depth: 0, text: null, outcome: null, busy: false, right: false });
   render();
 }
 
@@ -2204,6 +2208,18 @@ function exitTs(note) {
   ts = null;
   restoreSaved();
   tsNote(note);
+}
+
+// The line under the board: on a phone the problem card is below it, so the
+// verdict shows here too, pointing down to the explanation.
+function tsStatus() {
+  const more = ts.text ? ' Объяснение ниже ↓' : '';
+  if (ts.outcome === 'missed') return `Неверно.${more}`;
+  if (ts.outcome === 'solved') return `Решено!${more}`;
+  if (ts.outcome === 'shown') return ts.busy ? 'Показываю ответ…' : `Ответ показан.${more}`;
+  if (ts.busy) return ts.right ? 'Верно! Ход белых…' : 'Ход белых…';
+  if (ts.nodes && ts.right) return `Верно, продолжайте: ход чёрных.${more}`;
+  return ts.nodes ? 'Задача: ход чёрных.' : 'Задача: нажмите «Ещё раз» или «Следующая задача».';
 }
 
 function renderTs(bar) {
