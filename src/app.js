@@ -13,6 +13,8 @@ import { initAnnouncer, announce, speak, hush, setSpeech, repeatLast, speechAvai
 import { renderGraph } from './graph.js';
 import { safeStorage } from './storage.js';
 import { loadBook, importBook, removeBook, bookMeta, savedSizes, bookFor, bookLines } from './joseki.js';
+import { LEVELS as DRILL_LEVELS, INTERVALS, difficultyOf, schedule as drillSchedule, pickQueue, problemId, addProblem, problemsFor, saveProblem, tsProgress, tsSave } from './trainer.js';
+import { loadProblems, problemsMeta, allProblems, setupOf, sgfPt, ptSgf, stepInto, replyOf, answerLine, tsQueue, levelKey, TAGS, tagName, logTry, tagStats, levelAdvice as tsLevelAdvice } from './tsumego.js';
 import { stoneSound, playSound, setSoundEnabled, SOUNDS, ZZFXSound } from './sound.js';
 
 const $ = s => document.querySelector(s);
@@ -80,6 +82,16 @@ let coachJobs = [];          // per coach engine: the work item it is reading (s
 let restoreScoring = null;   // a counting screen to reopen after loading
 let locatePt = null;         // a point the player is hovering in the coach's text
 let threat = null;           // { node, pending | none | move, pv, facts, cost } — opponent's idea
+// The trainer (trainer.js) while a problem is on the board: { queue, index,
+// problem, start (the problem's position), human (the player's colour in the
+// saved game), result: null | 'solved' | 'missed' | 'helped' }. The saved game
+// stays as it was until the trainer is left.
+let drill = null;
+// A collection problem (tsumego.js) on the board: { queue, index, key, p,
+// start, nodes (the answers the tree expects next, null once it's over), depth,
+// text, result (the first try's: null | 'solved' | 'missed' | 'helped'),
+// outcome (the latest try's), busy (the opponent is answering), human }.
+let ts = null;
 
 const COACHES = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2));
 // A built-in engine whose workers start on its first search: KataGo is the
@@ -126,7 +138,8 @@ function onCursor(p) {
 
 // ------------------------------------------------------------------ helpers
 
-const aiColor = () => settings.human ? 3 - settings.human : 0;
+// No AI in the trainer: the player only looks for one move.
+const aiColor = () => settings.human && !drill && !ts ? 3 - settings.human : 0;
 const level = () => LEVELS[settings.level];
 const aiLabel = () => `AI (${level().name})`;
 const who = c => !settings.human ? colorName(c) : c === settings.human ? 'You' : 'AI';
@@ -145,6 +158,7 @@ const coachLevel = () => resolveLevel(settings.coachFor, settings.level);
 const scrollMotion = () => globalThis.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 
 function isAITurn(node = game.current) {
+  if (drill || ts) return false;
   const ai = aiColor();
   return mode === 'play' && !resigned && ai && node.board.toPlay === ai && !game.isOver(node) && node.children.length === 0;
 }
@@ -254,6 +268,8 @@ function pvStones(color, moves) {
 // ------------------------------------------------------------------ game flow
 
 function newGame() {
+  if (ts) { ts = null; view.setView(null); }
+  drill = null;
   passWarned = null; // any change of position ends a pass warning
   resetCoachHeight();
   cancelAI();
@@ -306,6 +322,7 @@ function playMove(move, { human = false, news = '' } = {}) {
 function onClick(p) {
   if (swallowClick) { swallowClick = false; return; }
   if (armed) { disarm(); return; } // (keyboard) the board only ends the preview
+  if (ts) { tsClick(p); return; }
   if (mode === 'score') { toggleDead(p); return; }
   if (aiNode) { flash('Hold on, the AI is thinking…'); return; }
   const node = game.current;
@@ -344,6 +361,7 @@ function humanPass() {
 }
 
 function takeBack() {
+  if (ts) { tsReset(); return; }
   passWarned = null; // any change of position ends a pass warning
   // Nothing to take back at the start: leave the AI's first move alone.
   if (!game.current.parent && !resigned) return;
@@ -565,6 +583,7 @@ function coachQueue(max) {
 // grade better than several shallow ones merged). Keeps the engines on the
 // most urgent work, pre-empting background reads when something more urgent comes up.
 function scheduleCoach() {
+  if (ts) return; // collection problems are checked against their answers, not read
   if (!settings.coach || (scoring && scoring.pending) || kataSettled()) return;
   const engines = coach.engines;
   const want = coachQueue(engines.length);
@@ -640,6 +659,8 @@ function tryGrade(node) {
   }
   node.checkMove = null;
   node.grade = g;
+  collectProblem(node);
+  drillGraded(node);
   announceGrade(node);
 }
 
@@ -765,6 +786,7 @@ function goTo(node, { verdict: sayVerdict = true } = {}) {
 }
 
 function nav(where) {
+  if (ts) return; // a problem is played forwards only (Take back starts it again)
   const cur = game.current;
   if (where === 'first') goTo(game.root);
   else if (where === 'prev' && cur.parent) goTo(cur.parent);
@@ -854,6 +876,7 @@ function render() {
   renderStatus();
   renderGraph($('#graph'), game.line(), game.current, goTo, graphMark, { dotsOnScore: game.handicapBonus > 0 });
   renderReview();
+  renderDrill();
 }
 
 function moveNumbers(node) {
@@ -923,7 +946,9 @@ function renderBoard() {
     view.render({ board: n.board, nodeId: n.id, lastMove: n.parent ? n.move : PASS, captured: n.captured, capturedColor: 3 - n.color, better: peek.move, pv: peek.pv });
     return;
   }
-  const node = game.current, b = node.board, an = node.analysis, sh = settings.show;
+  const node = game.current, b = node.board, an = node.analysis;
+  // Collection problems: no liberty counts, atari marks or previews, which would give answers away.
+  const sh = ts ? { ...settings.show, liberties: false, atari: false, territory: false, preview: false, numbers: false } : settings.show;
   const s = {
     board: b, nodeId: node.id,
     lastMove: node.parent ? node.move : PASS,
@@ -947,7 +972,7 @@ function renderBoard() {
     if (shown.key === 'mistake' || shown.key === 'blunder') s.grade = shown.color;
   }
   if (s.pv) s.liberties = false; // numbered continuation stones would be confused with liberty counts
-  else s.hover = hoverInfo();
+  else if (!ts) s.hover = hoverInfo();
   s.coord = hoverPt; // the point under the pointer or keyboard cursor, stone or not
   if (locatePt !== null) s.locate = locatePt;
   view.render(s);
@@ -1153,7 +1178,7 @@ function ignoreLine(node) {
 
 // Find it yourself: the player's Mistake or Blunder against the AI, with the
 // coach's move hidden until they ask (Show answer) or find a good move.
-const puzzle = (node, shown) => settings.findYourself && !!settings.human && node.color === settings.human
+const puzzle = (node, shown) => (settings.findYourself || !!drill) && !!settings.human && node.color === settings.human
   && !node.revealed && !resigned && (shown.key === 'mistake' || shown.key === 'blunder');
 // The coach's move for node and its mirror images: what a puzzle mustn't name.
 function answerPoints(node) {
@@ -1436,7 +1461,9 @@ function renderStatus() {
     // Short, so the line never wraps further and moves the controls below it.
     const earlier = node.children.length ? 'Earlier position · ' : '';
     const c = node.board.toPlay;
-    text = earlier + (!settings.human ? `${colorName(c)} to play.` : c === settings.human ? `Your move (${colorName(c)}).` : `AI's move (${colorName(c)}).`);
+    text = ts ? (ts.busy ? 'Ход белых…' : ts.nodes ? 'Задача: ход чёрных.' : 'Задача: нажмите «Ещё раз» или «Следующая задача».')
+      : earlier + (drill ? (c === settings.human ? `Задача: найдите ход ${c === BLACK ? 'чёрных' : 'белых'}.` : 'Тренажёр: разберите ход ниже или перейдите к следующей задаче.')
+      : !settings.human ? `${colorName(c)} to play.` : c === settings.human ? `Your move (${colorName(c)}).` : `AI's move (${colorName(c)}).`);
   }
   if (el.textContent !== text) el.textContent = text; // aria-live: don't re-announce on every hover
   el.className = `message ${kind}`;
@@ -1448,6 +1475,7 @@ function renderStatus() {
 const pathOf = node => { const p = []; for (let n = node; n.parent; n = n.parent) p.unshift(n.parent.children.indexOf(n)); return p; };
 
 function save() {
+  if (drill || ts) { saveSettingsOnly(); return; }
   let written = false;
   try {
     // Every counted position keeps the player's dead/alive marks.
@@ -1553,6 +1581,8 @@ function switchSize(size, pending = null) {
 }
 
 function importSGF(text) {
+  if (drill) { settings.human = drill.human; drill = null; }
+  if (ts) { settings.human = ts.human; ts = null; view.setView(null); }
   const size = sgfSize(text);
   if (size !== N && SIZES.includes(size)) { switchSize(size, { sgf: text }); return; }
   try {
@@ -1754,15 +1784,28 @@ function setupControls() {
     const done = [], failed = [];
     for (const [i, file] of files.entries()) {
       josekiNote(files.length > 1 ? `Загружаю базы… (${i + 1} из ${files.length})` : 'Загружаю базу…');
-      try { done.push((await importBook(file)).size); } catch (err) { failed.push(`${file.name}: ${err.message}`); }
+      try { const m = await importBook(file); done.push(m.kind === 'problems' ? 'problems' : m.size); } catch (err) { failed.push(`${file.name}: ${err.message}`); }
     }
     // Ask the browser to keep the books (and the rest of the page's data) when space runs low.
     if (done.length && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     if (done.includes(N)) render();
+    if (done.includes('problems')) { await loadProblems(); tsNote(); }
     await josekiNote();
     if (failed.length) $('#josekiNote').textContent = `Не удалось загрузить: ${failed.join(' ')} ` + $('#josekiNote').textContent;
   };
   $('#btnJosekiDel').onclick = async () => { await removeBook(); josekiNote(); render(); };
+  $('#btnDrill').onclick = () => startDrill();
+  $('#drillLevel').onchange = () => trainerNote();
+  $('#drillBar').onclick = e => {
+    const b = e.target.closest('[data-drill]');
+    if (!b) return;
+    const act = b.dataset.drill;
+    if (ts) ({ retry: tsReset, show: tsShow, next: tsNext, exit: () => exitTs() })[act]();
+    else if (drill) { if (act === 'next') nextProblem(); else exitDrill(); }
+  };
+  $('#btnTs').onclick = () => startTs();
+  $('#tsLevel').onchange = () => tsNote();
+  $('#tsTag').onchange = () => tsNote();
   $('#fileInput').onchange = async e => {
     const file = e.target.files[0];
     if (file) importSGF(await file.text());
@@ -1821,7 +1864,7 @@ setupDialog();
 if (!load()) game = new Game({ komi: settings.komi, handicap: settings.handicap });
 setSoundEnabled(settings.sound);
 // The Settings and Show on board cards fold away; each stays as the player last left it.
-for (const [id, KEY] of [['#settingsCard', 'goYomi.settingsOpen'], ['#showCard', 'goYomi.showOpen']]) {
+for (const [id, KEY] of [['#settingsCard', 'goYomi.settingsOpen'], ['#showCard', 'goYomi.showOpen'], ['#trainerCard', 'goYomi.trainerOpen']]) {
   const card = $(id);
   try { card.open = storage.getItem(KEY) === '1'; } catch { /* closed */ }
   card.ontoggle = () => { try { storage.setItem(KEY, card.open ? '1' : '0'); } catch { /* not remembered */ } };
@@ -1834,6 +1877,351 @@ if (restoreScoring && restoreScoring === game.current) enterScoring(true);
 // What was asked for at the size this page was reloaded for.
 if (pending && pending.newGame) startNewGame(pending.newGame);
 else if (pending && typeof pending.sgf === 'string') importSGF(pending.sgf);
+
+// ------------------------------------------------------------------ trainer
+
+// The player's Mistake or Blunder in a game against the AI becomes a problem:
+// the position before it, to find a better move in later (trainer.js).
+function collectProblem(node) {
+  const g = node.grade, p = node.parent;
+  if (drill || !settings.human || node.color !== settings.human || node.move === PASS || g.bestMove === PASS) return;
+  if (g.grade !== 'mistake' && g.grade !== 'blunder') return;
+  const moves = [];
+  for (let n = p; n.parent; n = n.parent) moves.unshift(n.move);
+  const e = p.analysisDone && entryFor(p.analysis, g.bestMove), now = Date.now();
+  addProblem({
+    id: problemId(N, moves), size: N, komi: game.komi,
+    handicap: game.handicapBonus ? game.handicap : 0, setup: game.handicapBonus ? null : game.setup,
+    first: game.root.board.toPlay, moves, color: node.color,
+    played: node.move, best: g.bestMove, loss: g.ptLoss ?? null, grade: g.grade,
+    level: difficultyOf(e && e.prior != null ? e.prior : null, g.ptLoss || 0),
+    created: now, due: now, box: 0, attempts: 0, solved: 0,
+  }).then(added => { if (added) trainerNote(); }, () => {});
+}
+
+// While a problem is on the board, setting changes are still kept, with the
+// saved game (and the player's colour in it) left as they were.
+function saveSettingsOnly() {
+  try {
+    const d = JSON.parse(storage.getItem(STORE));
+    if (!d) return;
+    d.settings = { ...settings, human: (drill || ts).human };
+    storage.setItem(STORE, JSON.stringify(d));
+  } catch { /* not kept */ }
+}
+
+async function startDrill() {
+  const level = $('#drillLevel').value, list = await problemsFor(N);
+  let queue = pickQueue(list, { level });
+  if (!queue.length) queue = pickQueue(list, { level, all: true }); // nothing due: practise ahead
+  if (!queue.length) { trainerNote('Задач такой сложности пока нет.'); return; }
+  drill = { queue, index: 0, human: drill ? drill.human : settings.human };
+  openProblem();
+}
+
+function openProblem() {
+  const p = drill.queue[drill.index];
+  const g = new Game({ komi: p.komi, handicap: p.handicap || 0, setup: p.setup && p.setup.length ? p.setup : null });
+  g.root.board.toPlay = p.first;
+  if (!p.moves.every(m => g.play(m))) { nextProblem(); return; } // can't be set up: skip it
+  cancelAI();
+  stopCoach();
+  resetCoachHeight();
+  game = g;
+  Object.assign(drill, { problem: p, start: g.current, result: null });
+  settings.human = p.color;
+  mode = 'play'; scoring = null; resigned = 0; peek = null; armed = null; hintOn = false;
+  passWarned = null; locatePt = null; threat = null; scout.cancel();
+  afterChange();
+  $('#drillBar').scrollIntoView({ block: 'nearest', behavior: scrollMotion() });
+}
+
+function nextProblem() {
+  drill.index++;
+  if (drill.index < drill.queue.length) openProblem();
+  else exitDrill('Задачи на сегодня решены.');
+}
+
+function exitDrill(note) {
+  if (!drill) return;
+  settings.human = drill.human;
+  drill = null;
+  restoreSaved();
+  trainerNote(note);
+}
+
+// Back to the saved game after the trainer or a problem collection.
+function restoreSaved() {
+  view.setView(null);
+  cancelAI();
+  stopCoach();
+  resetCoachHeight();
+  if (!load()) game = new Game({ komi: settings.komi, handicap: settings.handicap });
+  mode = 'play'; scoring = null; peek = null; armed = null; hintOn = false;
+  passWarned = null; locatePt = null; threat = null; scout.cancel();
+  syncOptions();
+  afterChange();
+}
+
+// The first graded try from the problem's position decides when it comes back.
+function drillGraded(node) {
+  if (!drill || drill.result || node.parent !== drill.start || node.color !== drill.problem.color) return;
+  const shown = levelGrade(node.grade, coachLevel(), factsFor(node));
+  const good = shown.key === 'best' || shown.key === 'good';
+  drill.result = !good ? 'missed' : drill.start.helped ? 'helped' : 'solved';
+  const p = drill.queue[drill.index] = drillSchedule(drill.problem, drill.result === 'solved');
+  drill.problem = p;
+  saveProblem(p).catch(() => {});
+}
+
+function renderDrill() {
+  const bar = $('#drillBar');
+  $('.card.coach').hidden = !!ts;
+  document.body.classList.toggle('ts-mode', !!ts);
+  if (ts) { renderTs(bar); return; }
+  bar.hidden = !drill;
+  if (!drill) return;
+  const p = drill.problem, lv = DRILL_LEVELS.find(l => l.key === p.level);
+  const who = p.color === BLACK ? 'чёрных' : 'белых';
+  let html = `<h2>Тренажёр <span class="muted small">задача ${drill.index + 1} из ${drill.queue.length} · ${lv ? lv.label : ''}</span></h2>`;
+  html += `<p>Ход ${who}. В партии здесь был сделан слабый ход. Найдите ход сильнее.</p>`;
+  if (drill.result) {
+    const lost = p.loss != null ? ` (потеря около ${p.loss.toFixed(1)} очка)` : '';
+    const days = INTERVALS[p.box];
+    html += drill.result === 'solved'
+      ? `<p><b>Решено с первой попытки!</b> Задача вернётся через ${days} ${ruPlural(days, 'день', 'дня', 'дней')}.</p>`
+      : drill.result === 'helped'
+        ? '<p>Решено с подсказкой: задача вернётся завтра.</p>'
+        : '<p>Не с первой попытки: задача вернётся завтра. Попробуйте ещё или посмотрите ответ в разборе ниже.</p>';
+    // The coach's move only once it's found or shown: until then the coach's card asks to find it.
+    const open = drill.result === 'solved' || drill.result === 'helped' || drill.start.children.some(c => c.revealed);
+    html += `<p class="muted">В партии было сыграно ${ptName(p.played)}${lost}.${open ? ` Тренер предлагал ${ptName(p.best)}.` : ''}</p>`;
+  }
+  const last = drill.index + 1 >= drill.queue.length;
+  html += `<div class="row"><button data-drill="next">${last ? 'Закончить' : 'Следующая задача'}</button><button data-drill="exit">Выйти из тренажёра</button></div>`;
+  setHTML(bar, html);
+}
+
+// The trainer card's line: how many problems this board size has, and how many are due.
+async function trainerNote(text) {
+  const list = await problemsFor(N), now = Date.now();
+  const due = list.filter(p => p.due <= now);
+  const by = DRILL_LEVELS.map(l => [l, due.filter(p => p.level === l.key).length]).filter(([, n]) => n);
+  const btn = $('#btnDrill');
+  btn.disabled = !list.length;
+  btn.textContent = due.length ? `Решать задачи (${due.length})` : 'Повторить досрочно';
+  const line = !list.length
+    ? `Задач для ${N}×${N} пока нет. Они появятся из ваших ошибок в партиях против ИИ.`
+    : `Задач для ${N}×${N}: ${list.length}, на сегодня: ${due.length}` +
+      (by.length ? ` (${by.map(([l, n]) => `${l.many} ${n}`).join(', ')})` : '') + '.';
+  $('#trainerNote').textContent = text ? `${text} ${line}` : line;
+}
+
+// ------------------------------------------------------------------ problem collections
+
+const TS_COLL = { 'k6000': '6000 задач', 'cho-el': 'Чо Тикун', 'go10k': 'От новичка до 9 дана' };
+const tsLevelName = l => `${TS_COLL[l.coll] || l.coll}: ${l.name}`;
+
+// The collection line in the trainer card: the levels, and how far the player got in the chosen one.
+async function tsNote(text) {
+  const meta = problemsMeta(), sel = $('#tsLevel'), btn = $('#btnTs'), note = $('#tsNote'), tagSel = $('#tsTag');
+  $('#btnTsLevel').hidden = $('#tsStats').hidden = true;
+  if (!meta) {
+    sel.hidden = btn.hidden = true;
+    tagSel.parentElement.hidden = true;
+    note.textContent = 'Сборник задач не загружен. Его файл (problems-19.json.gz) загружается той же кнопкой, что и база джосеки, в настройках.';
+    return;
+  }
+  sel.hidden = btn.hidden = false;
+  tagSel.parentElement.hidden = false;
+  if (sel.options.length !== meta.levels.length) {
+    const was = sel.value || storage.getItem('goYomi.tsLevel');
+    sel.innerHTML = meta.levels.map(l => `<option value="${levelKey(l)}">${tsLevelName(l)} (${l.count})</option>`).join('');
+    if (was && meta.levels.some(l => levelKey(l) === was)) sel.value = was;
+  }
+  try { storage.setItem('goYomi.tsLevel', sel.value); } catch { /* not remembered */ }
+  const key = sel.value, inLevel = allProblems().filter(p => levelKey(p) === key);
+  // Topics of this level, with how many problems each has.
+  const counts = new Map();
+  for (const p of inLevel) for (const t of p.tags || []) counts.set(t, (counts.get(t) || 0) + 1);
+  // The remembered topic only on the first fill; later, the one the player has chosen.
+  const tagWas = tagSel.dataset.filled ? tagSel.value : storage.getItem('goYomi.tsTag');
+  tagSel.dataset.filled = '1';
+  tagSel.innerHTML = `<option value="all">Все темы (${inLevel.length})</option>` +
+    TAGS.filter(t => counts.get(t.key)).map(t => `<option value="${t.key}">${t.name} (${counts.get(t.key)})</option>`).join('');
+  if (tagWas && counts.get(tagWas)) tagSel.value = tagWas;
+  try { storage.setItem('goYomi.tsTag', tagSel.value); } catch { /* not remembered */ }
+  const tag = tagSel.value, mine = inLevel.filter(p => tag === 'all' || (p.tags || []).includes(tag)), ids = new Set(mine.map(p => p.id));
+  const all = await tsProgress(), prog = all.filter(r => ids.has(r.id)), now = Date.now();
+  const due = prog.filter(r => r.due <= now).length, solved = prog.filter(r => r.box > 0).length;
+  btn.disabled = N !== 19;
+  let line = N !== 19 ? 'Задачи решаются на доске 19×19: начните там новую партию (New game), чтобы открыть их.'
+    : `Решено ${solved} из ${mine.length}, на повторение сегодня: ${due}.`;
+  // Level advice from the last tries at this level: a suggestion, the player decides.
+  const adv = tsLevelAdvice(allProblems(), meta.levels, key, all), go = $('#btnTsLevel');
+  if (adv && adv.dir) {
+    const pct = Math.round(adv.rate * 100);
+    line += adv.dir === 'up' ? ` Последние ${adv.n} задач уровня: ${pct}% с первой попытки — пора выше.`
+      : ` Последние ${adv.n} задач уровня: только ${pct}% с первой попытки — можно потренироваться уровнем ниже.`;
+    if (adv.to) {
+      go.hidden = false;
+      go.textContent = `Перейти: ${tsLevelName(adv.to)}`;
+      go.onclick = () => { sel.value = levelKey(adv.to); tagSel.value = 'all'; tsNote(); };
+    }
+  }
+  note.textContent = text ? `${text} ${line}` : line;
+  // Where the player goes wrong: first-try results by topic, last 30 days, all levels.
+  const stats = tagStats(allProblems(), all, { now }), box = $('#tsStats');
+  if (stats.length) {
+    box.hidden = false;
+    setHTML(box, '<p class="fb-part"><b>Где я ошибаюсь</b> <span class="muted small">с первой попытки, за 30 дней</span></p><ul class="ts-stats">' +
+      stats.map(s => {
+        const pct = Math.round(s.ok / s.tries * 100);
+        return `<li><span>${s.name}</span><span class="ts-bar"><i style="width:${pct}%"></i></span><span class="muted small">${s.ok} из ${s.tries} · ${pct}%</span></li>`;
+      }).join('') + '</ul>');
+  }
+}
+
+async function startTs() {
+  const key = $('#tsLevel').value, tag = $('#tsTag').value || 'all';
+  const queue = tsQueue(allProblems(), key, await tsProgress(), { tag });
+  if (!queue.length) { tsNote('Новых задач на этом уровне нет, а повторения ещё не подошли.'); return; }
+  const human = ts ? ts.human : drill ? drill.human : settings.human;
+  if (drill) { settings.human = drill.human; drill = null; }
+  ts = { queue, index: 0, key, tag, human };
+  openTs();
+}
+
+function openTs() {
+  const p = ts.queue[ts.index];
+  cancelAI();
+  stopCoach();
+  resetCoachHeight();
+  game = new Game({ komi: 0, setup: setupOf(p) });
+  Object.assign(ts, { p, start: game.current, nodes: p.tree, depth: 0, text: null, result: null, outcome: null, busy: false, timer: 0 });
+  settings.human = BLACK;
+  mode = 'play'; scoring = null; resigned = 0; peek = null; armed = null; hintOn = false;
+  passWarned = null; locatePt = null; threat = null; scout.cancel();
+  view.setView(p.view);
+  render();
+  $('#drillBar').scrollIntoView({ block: 'nearest', behavior: scrollMotion() });
+}
+
+const tsMove = m => (!m || m === 'tt' ? PASS : sgfPt(m));
+
+function tsPlay(m) {
+  const p = tsMove(m), node = game.play(p);
+  if (!node) return false;
+  if (p === PASS) playSound('pass'); else stoneSound(node.captured.length, node.color === WHITE);
+  return true;
+}
+
+// The first finished try decides when the problem comes back; later tries only show.
+function tsResult(outcome) {
+  ts.outcome = outcome;
+  ts.nodes = null;
+  if (ts.result) return;
+  ts.result = outcome;
+  tsProgress().then(all => {
+    const old = all.find(r => r.id === ts.p.id) || { id: ts.p.id, box: 0 };
+    return tsSave(logTry(drillSchedule(old, outcome === 'solved'), outcome === 'solved'));
+  }).then(() => tsNote()).catch(() => {});
+}
+
+// Plays moves one by one (the opponent's answer, a refutation, the answer line).
+function tsAuto(moves, done) {
+  ts.busy = true;
+  render();
+  const token = ts;
+  const step = i => {
+    if (ts !== token) return;
+    if (i >= moves.length || !tsPlay(moves[i])) { ts.busy = false; if (done) done(); render(); return; }
+    render();
+    ts.timer = setTimeout(() => step(i + 1), 550);
+  };
+  ts.timer = setTimeout(() => step(0), 450);
+}
+
+function tsClick(p) {
+  if (ts.busy) return;
+  if (!ts.nodes) { flash('Нажмите «Ещё раз» или «Следующая задача».'); return; }
+  const r = game.check(p);
+  if (!r.ok) { flash(reasonText(r.reason), 'bad'); return; }
+  const first = ts.depth === 0, n = stepInto(ts.nodes, ptSgf(p));
+  tsPlay(ptSgf(p));
+  ts.depth += 2;
+  if (first) ts.text = n && n[3] ? n[3] : null;
+  if (!n || n[2] === 'W') {
+    if (!first) ts.text = 'Первые ходы были верными, но это продолжение не работает.';
+    else if (!ts.text) ts.text = 'Неверно: этот ход не решает задачу.';
+    tsResult('missed');
+    // How the opponent punishes it, when the tree knows.
+    const line = [];
+    for (let k = n && replyOf(n); k && line.length < 6; k = replyOf(k)) line.push(k[0]);
+    if (line.length) tsAuto(line); else render();
+    return;
+  }
+  const reply = replyOf(n);
+  if (!reply) { tsResult('solved'); render(); return; }
+  tsAuto([reply[0]], () => {
+    ts.nodes = reply[1].length ? reply[1] : null;
+    if (!ts.nodes) tsResult('solved');
+  });
+}
+
+function tsReset() {
+  if (!ts) return;
+  clearTimeout(ts.timer);
+  game.goTo(ts.start);
+  Object.assign(ts, { nodes: ts.p.tree, depth: 0, text: null, outcome: null, busy: false });
+  render();
+}
+
+function tsShow() {
+  tsReset();
+  if (!ts.result) tsResult('helped');
+  const line = answerLine(ts.p.tree), first = ts.p.tree.find(k => k[0] === line[0]);
+  ts.nodes = null;
+  ts.outcome = 'shown';
+  ts.text = first && first[3] ? first[3] : null;
+  tsAuto(line);
+}
+
+function tsNext() {
+  clearTimeout(ts.timer);
+  ts.index++;
+  if (ts.index < ts.queue.length) openTs();
+  else exitTs('Задачи на сегодня закончились.');
+}
+
+function exitTs(note) {
+  if (!ts) return;
+  clearTimeout(ts.timer);
+  settings.human = ts.human;
+  ts = null;
+  restoreSaved();
+  tsNote(note);
+}
+
+function renderTs(bar) {
+  bar.hidden = false;
+  const p = ts.p, lv = problemsMeta().levels.find(l => levelKey(l) === ts.key);
+  let html = `<h2>Задачи <span class="muted small">${lv ? tsLevelName(lv) : ''}${ts.tag && ts.tag !== 'all' ? ` · ${tagName(ts.tag)}` : ''} · ${ts.index + 1} из ${ts.queue.length}</span></h2>`;
+  html += `<p><b>${p.task}</b></p>`;
+  if (ts.text) html += `<p>${linkPoints(ts.text)}</p>`;
+  if (ts.outcome === 'solved') html += '<p><b>Задача решена!</b></p>';
+  // The topics only once the problem is over: before, they would hint at the answer.
+  if (ts.outcome && (p.tags || []).length) html += `<p class="muted small">Темы: ${TAGS.filter(t => p.tags.includes(t.key)).map(t => t.name).join(', ')}.</p>`;
+  if (p.disputed && ts.outcome) html += '<p class="muted small">Спорная задача: KataGo оценивает позицию иначе, чем сборник, — ответ сборника может быть не единственным или не лучшим.</p>';
+  if (ts.result && ts.outcome && !ts.busy) {
+    html += `<p class="muted">${ts.result === 'solved' ? 'С первой попытки: задача вернётся позже, через растущий промежуток.'
+      : ts.result === 'helped' ? 'С подсказкой: задача вернётся завтра.' : 'Не с первой попытки: задача вернётся завтра.'}</p>`;
+  }
+  const last = ts.index + 1 >= ts.queue.length;
+  html += `<div class="row"><button data-drill="retry">Ещё раз</button><button data-drill="show">Показать ответ</button>` +
+    `<button data-drill="next">${last ? 'Закончить' : 'Следующая задача'}</button><button data-drill="exit">Выйти</button></div>`;
+  setHTML(bar, html);
+}
 
 // The joseki / opening book line in the settings: what is loaded for this
 // size, and which other sizes have a book saved on this device.
@@ -1852,6 +2240,8 @@ async function josekiNote(text) {
   } else $('#josekiNote').textContent = text;
 }
 loadBook().then(() => { josekiNote(); render(); }, () => josekiNote());
+trainerNote().catch(() => {});
+loadProblems().then(() => tsNote(), () => tsNote());
 
 // Offline copy of the game (sw.js), for the home screen web app. Not on file:
 // pages, and quietly skipped where the browser refuses it.

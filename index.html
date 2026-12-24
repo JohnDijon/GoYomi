@@ -81,6 +81,8 @@
   <aside class="side">
     <section id="scorePanel" class="card score-panel" hidden></section>
 
+    <section id="drillBar" class="card drill-bar" hidden></section>
+
     <section class="card coach">
       <h2>Coach <span id="coachStatus" class="muted small"></span></h2>
       <div class="winbar" title="Chance of winning, according to the coach">
@@ -113,6 +115,29 @@
   </aside>
 
   <div class="more">
+    <details class="card fold-card" id="trainerCard">
+      <summary><h2>Тренажёр</h2></summary>
+      <p class="muted help">Ваши ошибки из партий против ИИ сохраняются здесь как задачи: найдите ход сильнее. Решённая задача возвращается через растущие промежутки (1, 3, 7, 16 дней…), нерешённая — завтра.</p>
+      <div class="settings">
+        <label>Сложность <select id="drillLevel">
+          <option value="all">Все</option>
+          <option value="easy">Лёгкие</option>
+          <option value="medium">Средние</option>
+          <option value="hard">Трудные</option>
+        </select></label>
+      </div>
+      <div class="row"><button id="btnDrill" disabled>Решать задачи</button></div>
+      <small class="muted help" id="trainerNote" role="status"></small>
+      <p class="fb-part"><b>Сборники задач</b></p>
+      <div class="settings">
+        <label>Уровень <select id="tsLevel"></select></label>
+        <label>Тема <select id="tsTag"><option value="all">Все темы</option></select></label>
+      </div>
+      <div class="row"><button id="btnTs">Решать задачи из сборника</button><button id="btnTsLevel" hidden></button></div>
+      <small class="muted help" id="tsNote" role="status"></small>
+      <div id="tsStats" hidden></div>
+    </details>
+
     <details class="card fold-card" id="settingsCard">
       <summary><h2>Settings</h2></summary>
       <div class="settings">
@@ -150,7 +175,7 @@
         </div>
         <small class="muted help save-note" id="saveNote" role="status" hidden></small>
         <div class="row">
-          <button id="btnJoseki">Загрузить базу джосеки</button>
+          <button id="btnJoseki">Загрузить базу или задачи</button>
           <button id="btnJosekiDel" hidden>Удалить базу</button>
           <input type="file" id="josekiInput" multiple hidden>
         </div>

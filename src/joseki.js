@@ -53,7 +53,12 @@ export async function importBook(file) {
     : await file.text();
   let data;
   try { data = JSON.parse(text); } catch { throw new Error('Файл не читается как JSON.'); }
-  if (!data || !data.meta || data.meta.format !== 'goyomi-joseki/1' || !data.pos) throw new Error('Это не база джосеки GoYomi.');
+  // A problem collection (tsumego.js) goes into the same store, under its own key.
+  if (data && data.meta && data.meta.format === 'goyomi-problems/1' && Array.isArray(data.problems)) {
+    await dbDo('readwrite', s => s.put(text, `problems${data.meta.size}`));
+    return { ...data.meta, kind: 'problems' };
+  }
+  if (!data || !data.meta || data.meta.format !== 'goyomi-joseki/1' || !data.pos) throw new Error('Это не база джосеки и не сборник задач GoYomi.');
   if (![9, 13, 19].includes(data.meta.size)) throw new Error(`Неизвестный размер доски: ${data.meta.size}.`);
   await dbDo('readwrite', s => s.put(text, keyFor(data.meta.size)));
   if (data.meta.size === N) book = data;
@@ -66,6 +71,9 @@ export async function removeBook() {
 }
 
 export const bookMeta = () => book && book.meta;
+
+// A stored file's text by key (problem collections: 'problems19'), or undefined.
+export const readStored = key => dbDo('readonly', s => s.get(key));
 
 // The board sizes that have a book saved on this device, smallest first.
 export async function savedSizes() {

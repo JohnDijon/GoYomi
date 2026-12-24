@@ -303,3 +303,18 @@ menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 1
 .book-comment { margin: 4px 0 0; font-size: 13px; }
 .book-comment summary { cursor: pointer; color: var(--muted, #888); }
 .book-comment p { margin: 4px 0 0; line-height: 1.45; }
+
+/* The trainer's bar over the coach while a problem is on the board. */
+.drill-bar { border: 2px solid var(--accent, #c8742c); }
+.drill-bar p { margin: 6px 0; font-size: 14px; }
+.drill-bar .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+
+/* Problem collections: only the board, the problem bar and the moves that matter. */
+.ts-mode #btnPass, .ts-mode #btnHint, .ts-mode #btnThreat, .ts-mode #btnAI, .ts-mode #btnResign,
+.ts-mode .card:has(#graph), .ts-mode .nav, .ts-mode #variations { display: none; }
+
+/* "Where I go wrong": first-try results by topic */
+.ts-stats { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; }
+.ts-stats li { display: grid; grid-template-columns: 8.5em 1fr auto; gap: 8px; align-items: center; font-size: 13px; }
+.ts-bar { height: 8px; border-radius: 4px; background: rgba(127, 127, 127, 0.2); overflow: hidden; }
+.ts-bar i { display: block; height: 100%; background: var(--accent, #4a8); }

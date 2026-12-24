@@ -66,6 +66,7 @@ export class BoardView {
   <g class="l-cursor" pointer-events="none"></g>
 </svg>`;
     this.svg = el.querySelector('svg');
+    this.vb = [0, 0, S, S]; // the part of the board on show (setView)
     this.coordTexts = [...el.querySelectorAll('.coords text')];
     this.coordPt = null;
     this.layers = {
@@ -75,9 +76,9 @@ export class BoardView {
     this.animId = null;
     this.hoverPt = null;
     const pointAt = e => {
-      const r = this.svg.getBoundingClientRect();
-      const gx = ((e.clientX - r.left) / r.width * S - M) / CELL;
-      const gy = ((e.clientY - r.top) / r.height * S - M) / CELL;
+      const r = this.svg.getBoundingClientRect(), [vx, vy, vw, vh] = this.vb;
+      const gx = (vx + (e.clientX - r.left) / r.width * vw - M) / CELL;
+      const gy = (vy + (e.clientY - r.top) / r.height * vh - M) / CELL;
       const x = Math.round(gx), y = Math.round(gy);
       if (x < 0 || y < 0 || x >= N || y >= N) return null;
       if (Math.hypot(gx - x, gy - y) > 0.55) return null;
@@ -110,6 +111,29 @@ export class BoardView {
       e.preventDefault();
       e.stopPropagation();
     });
+  }
+
+  // Shows only part of the board, [x0, y0, x1, y1] in points (inclusive), as a
+  // square around it; null shows the whole board.
+  setView(box) {
+    let vb = [0, 0, S, S];
+    if (box) {
+      const [x0, y0, x1, y1] = box, pad = CELL * 0.75;
+      let left = M + x0 * CELL - pad, top = M + y0 * CELL - pad;
+      let w = (x1 - x0) * CELL + 2 * pad, h = (y1 - y0) * CELL + 2 * pad;
+      // Next to the board's edge, take its margin (and coordinates) in too.
+      if (x0 === 0) { w += left; left = 0; }
+      if (y0 === 0) { h += top; top = 0; }
+      if (x1 === N - 1) w = S - left;
+      if (y1 === N - 1) h = S - top;
+      const side = Math.min(S, Math.max(w, h));
+      // Square, grown away from the board's edges.
+      left = Math.max(0, Math.min(S - side, x0 === 0 ? left : x1 === N - 1 ? left + w - side : left - (side - w) / 2));
+      top = Math.max(0, Math.min(S - side, y0 === 0 ? top : y1 === N - 1 ? top + h - side : top - (side - h) / 2));
+      vb = [left, top, side, side].map(v => Math.round(v));
+    }
+    this.vb = vb;
+    this.svg.setAttribute('viewBox', vb.join(' '));
   }
 
   moveCursor(dx, dy) {
