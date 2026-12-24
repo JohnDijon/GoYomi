@@ -2019,7 +2019,7 @@ async function trainerNote(text) {
 
 // ------------------------------------------------------------------ problem collections
 
-const TS_COLL = { 'k6000': '6000 задач', 'cho-el': 'Чо Тикун', 'go10k': 'От новичка до 9 дана' };
+const TS_COLL = { 'k6000': '6000 задач', 'cho-el': 'Чо Тикун', 'go10k': 'От новичка до 9 дана', 'joseki19': 'Джосеки' };
 const tsLevelName = l => `${TS_COLL[l.coll] || l.coll}: ${l.name}`;
 
 // The collection line in the trainer card: the levels, and how far the player got in the chosen one.
@@ -2150,10 +2150,13 @@ function tsClick(p) {
   const first = ts.depth === 0, n = stepInto(ts.nodes, ptSgf(p));
   tsPlay(ptSgf(p));
   ts.depth += 2;
-  if (first) ts.text = n && n[3] ? n[3] : null;
+  // The move's own explanation (problems have them on the first moves, joseki
+  // drills on every move); otherwise the first move's stays up.
+  if (n && n[3]) ts.text = n[3];
+  else if (first) ts.text = null;
   if (!n || n[2] === 'W') {
-    if (!first) ts.text = 'Первые ходы были верными, но это продолжение не работает.';
-    else if (!ts.text) ts.text = 'Неверно: этот ход не решает задачу.';
+    if (!n && ts.p.miss) ts.text = ts.p.miss;
+    else if (!(n && n[3])) ts.text = first ? 'Неверно: этот ход не решает задачу.' : 'Первые ходы были верными, но это продолжение не работает.';
     tsResult('missed');
     // How the opponent punishes it, when the tree knows.
     const line = [];
@@ -2206,7 +2209,8 @@ function exitTs(note) {
 function renderTs(bar) {
   bar.hidden = false;
   const p = ts.p, lv = problemsMeta().levels.find(l => levelKey(l) === ts.key);
-  let html = `<h2>Задачи <span class="muted small">${lv ? tsLevelName(lv) : ''}${ts.tag && ts.tag !== 'all' ? ` · ${tagName(ts.tag)}` : ''} · ${ts.index + 1} из ${ts.queue.length}</span></h2>`;
+  let html = `<h2>${p.coll === 'joseki19' ? 'Джосеки' : 'Задачи'} <span class="muted small">${lv ? tsLevelName(lv) : ''}${ts.tag && ts.tag !== 'all' ? ` · ${tagName(ts.tag)}` : ''} · ${ts.index + 1} из ${ts.queue.length}</span></h2>`;
+  if (p.name) html += `<p class="muted small">Вариант словаря: ${p.name}</p>`;
   html += `<p><b>${p.task}</b></p>`;
   if (ts.text) html += `<p>${linkPoints(ts.text)}</p>`;
   if (ts.outcome === 'solved') html += '<p><b>Задача решена!</b></p>';

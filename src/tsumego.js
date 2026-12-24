@@ -2,7 +2,9 @@
 // goyomi-problems/1, made by the problem tools), kept in IndexedDB on this
 // device. Each problem is a position, Black to play, with a tree of answers:
 // node = [move (SGF point), children, flag ('R' leads to success, 'W' fails),
-// text (an explanation, on the first moves)]. The player's move is checked
+// text (an explanation: on the first moves; joseki drills have one on every
+// move)]. A problem may carry `miss`, what to say about a move the tree doesn't
+// know (default: it doesn't solve the problem). The player's move is checked
 // against the tree, the opponent's answer is the first child, and progress
 // comes back by spaced repetition (trainer.js).
 import { BLACK, WHITE, pt, ptX, ptY } from './board.js';
@@ -60,6 +62,15 @@ export const TAGS = [
   { key: 'escape', name: 'Выход из атари' },
   { key: 'edge', name: 'Первая линия' },
   { key: 'ko', name: 'Ко' },
+  // Joseki drills (collection joseki19).
+  { key: 'jk-hoshi', name: 'Джосеки 4-4' },
+  { key: 'jk-komoku', name: 'Джосеки 3-4' },
+  { key: 'jk-sansan', name: 'Джосеки 3-3' },
+  { key: 'jk-takamoku', name: 'Джосеки 5-4' },
+  { key: 'jk-mokuhazushi', name: 'Джосеки 5-3' },
+  { key: 'jk-trap', name: 'Есть известная ошибка' },
+  { key: 'jk-punish', name: 'Наказать ошибку' },
+  { key: 'jk-modern', name: 'Ходы ИИ' },
 ];
 export const tagName = k => (TAGS.find(t => t.key === k) || { name: k }).name;
 const hasTag = (p, tag) => tag === 'all' || (p.tags || []).includes(tag);

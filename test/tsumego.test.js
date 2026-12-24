@@ -79,3 +79,13 @@ test('levelAdvice: up after 80%, down under 50%, nothing in between or too few t
   assert.equal(levelAdvice(ps, levels, 'k|3', prog(0.9)), null);
   assert.equal(levelAdvice(ps.map(p => ({ ...p, level: '3' })), levels, 'k|3', prog(0.9)).to, null);   // top level: no higher one
 });
+
+test('joseki drills: their topics have names and count in the statistics', () => {
+  assert.equal(tagName('jk-hoshi'), 'Джосеки 4-4');
+  assert.equal(tagName('jk-punish'), 'Наказать ошибку');
+  const now = 10 * 24 * 3600 * 1000;
+  const ps = [{ id: 'j1', coll: 'joseki19', level: 'hoshi-1', tags: ['jk-hoshi', 'jk-trap'] }];
+  const progress = [{ id: 'j1', box: 1, due: 0, log: [[now - 1000, 1], [now - 900, 0], [now - 800, 0]] }];
+  const st = tagStats(ps, progress, { now });
+  assert.deepEqual(st.map(s => [s.key, s.tries, s.ok]), [['jk-hoshi', 3, 1], ['jk-trap', 3, 1]]);
+});
