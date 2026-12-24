@@ -1613,9 +1613,7 @@ function openNewGame() {
   // After loading a game (study mode), offer the colour the player had before.
   f.elements.color.value = String(settings.studyFromImport ? settings.lastHuman : settings.human);
   f.elements.level.value = String(ladderLevel()); // a finished game moves the ladder
-  // The trainer is the last choice of the Board list (it uses the board size on show).
-  f.elements.size.value = trainerOn() ? 't' : String(N);
-  dlg.classList.toggle('trainer', trainerOn());
+  f.elements.size.value = String(N);
   fillHandicap(f, N);
   f.elements.handicap.value = String(settings.handicap);
   f.elements.komi.value = String(settings.komi);
@@ -1639,15 +1637,9 @@ function setupDialog() {
   const cancel = $('#dlgCancel');
   if (cancel) cancel.onclick = () => dlg.close('cancel');
   f.elements.handicap.onchange = () => { f.elements.komi.value = +f.elements.handicap.value ? '0.5' : '7'; };
-  // The trainer, last in the Board list, has no colour, opponent, handicap or komi.
-  f.elements.size.onchange = () => {
-    const tr = f.elements.size.value === 't';
-    dlg.classList.toggle('trainer', tr);
-    if (!tr) fillHandicap(f, +f.elements.size.value);
-  };
+  f.elements.size.onchange = () => fillHandicap(f, +f.elements.size.value);
   dlg.addEventListener('close', () => {
     if (dlg.returnValue !== 'ok') return;
-    if (f.elements.size.value === 't') { startNewGame({ trainer: true }); return; }
     const choice = {
       human: +f.elements.color.value,
       level: +f.elements.level.value,
@@ -1660,10 +1652,8 @@ function setupDialog() {
   });
 }
 
-// A new game with the New game dialog's choices, or the trainer.
-function startNewGame({ trainer, human, level, handicap, komi }) {
-  if (trainer) { setTrainer(true); return; }
-  setTrainer(false);
+// A new game with the New game dialog's choices.
+function startNewGame({ human, level, handicap, komi }) {
   settings.human = [0, BLACK, WHITE].includes(human) ? human : DEFAULTS.human;
   settings.studyFromImport = false;
   settings.level = Math.min(LEVELS.length - 1, Math.max(0, level | 0));
@@ -1814,7 +1804,6 @@ function setupControls() {
     else if (drill) { if (act === 'next') nextProblem(); else exitDrill(); }
   };
   $('#btnTs').onclick = () => startTs();
-  $('#btnTrainerOff').onclick = () => setTrainer(false);
   $('#tsLevel').onchange = () => tsNote();
   $('#tsTag').onchange = () => tsNote();
   $('#fileInput').onchange = async e => {
@@ -1880,7 +1869,6 @@ for (const [id, KEY] of [['#settingsCard', 'goYomi.settingsOpen'], ['#showCard',
   try { card.open = storage.getItem(KEY) === '1'; } catch { /* closed */ }
   card.ontoggle = () => { try { storage.setItem(KEY, card.open ? '1' : '0'); } catch { /* not remembered */ } };
 }
-$('#trainerCard').hidden = !trainerOn();
 setSpeech(settings.speak);
 syncOptions();
 useCoachEngine();
@@ -1891,27 +1879,6 @@ if (pending && pending.newGame) startNewGame(pending.newGame);
 else if (pending && typeof pending.sgf === 'string') importSGF(pending.sgf);
 
 // ------------------------------------------------------------------ trainer
-
-// Trainer mode: chosen in New game; only then its card (the trainer's own
-// settings and buttons) shows. Remembered across reloads (the key is written
-// out: start-up reads it before a const declared here would exist).
-function trainerOn() {
-  try { return storage.getItem('goYomi.trainerMode') === '1'; } catch { return false; }
-}
-function setTrainer(on) {
-  try { storage.setItem('goYomi.trainerMode', on ? '1' : '0'); } catch { /* not remembered */ }
-  const card = $('#trainerCard');
-  card.hidden = !on;
-  if (on) {
-    card.open = true;
-    trainerNote().catch(() => {});
-    tsNote().catch(() => {});
-    card.scrollIntoView({ block: 'start', behavior: scrollMotion() });
-  } else {
-    // Leaving the trainer while a problem is on the board: back to the saved game.
-    if (ts) exitTs(); else if (drill) exitDrill();
-  }
-}
 
 // The player's Mistake or Blunder in a game against the AI becomes a problem:
 // the position before it, to find a better move in later (trainer.js).

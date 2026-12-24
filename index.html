@@ -115,7 +115,7 @@
   </aside>
 
   <div class="more">
-    <details class="card fold-card" id="trainerCard" hidden>
+    <details class="card fold-card" id="trainerCard">
       <summary><h2>Тренажёр</h2></summary>
       <p class="muted help">Ваши ошибки из партий против ИИ сохраняются здесь как задачи: найдите ход сильнее. Решённая задача возвращается через растущие промежутки (1, 3, 7, 16 дней…), нерешённая — завтра.</p>
       <div class="settings">
@@ -136,7 +136,6 @@
       <div class="row"><button id="btnTs">Решать задачи из сборника</button><button id="btnTsLevel" hidden></button></div>
       <small class="muted help" id="tsNote" role="status"></small>
       <div id="tsStats" hidden></div>
-      <div class="row"><button id="btnTrainerOff">Закончить тренировку</button></div>
     </details>
 
     <details class="card fold-card" id="settingsCard">
@@ -194,7 +193,7 @@
 <dialog id="newGameDlg">
   <form method="dialog">
     <h2>New game</h2>
-    <fieldset class="game-only">
+    <fieldset>
       <legend>You play</legend>
       <div class="seg">
         <label><input type="radio" name="color" value="1"><span>⚫ Black (first)</span></label>
@@ -202,7 +201,7 @@
         <label><input type="radio" name="color" value="0"><span>Both (study)</span></label>
       </div>
     </fieldset>
-    <fieldset class="game-only">
+    <fieldset>
       <legend>Opponent strength</legend>
       <div id="levelList" class="levels"></div>
     </fieldset>
@@ -210,18 +209,16 @@
       <label>Board
         <select name="size">
           <option value="9">9×9</option><option value="13">13×13</option><option value="19">19×19</option>
-          <option value="t">🎯 Тренажёр</option>
         </select>
       </label>
-      <label class="game-only">Handicap stones
+      <label>Handicap stones
         <select name="handicap">
           <option value="0">None</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option>
         </select>
       </label>
-      <label class="game-only">Komi <input name="komi" type="number" step="0.5" min="-20" max="20"></label>
+      <label>Komi <input name="komi" type="number" step="0.5" min="-20" max="20"></label>
     </fieldset>
-    <p class="muted small trainer-only">Тренажёр: задачи из ваших ошибок и из сборников. Партия на доске сохранится, к ней можно вернуться.</p>
-    <p class="muted small game-only">Handicap stones go to Black. Play Black and take some when the AI is winning too easily.</p>
+    <p class="muted small">Handicap stones go to Black. Play Black and take some when the AI is winning too easily.</p>
     <menu>
       <button type="button" id="dlgCancel">Cancel</button>
       <button value="ok" class="primary">Start</button>

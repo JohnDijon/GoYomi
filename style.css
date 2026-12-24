@@ -318,8 +318,3 @@ menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 1
 .ts-stats li { display: grid; grid-template-columns: 8.5em 1fr auto; gap: 8px; align-items: center; font-size: 13px; }
 .ts-bar { height: 8px; border-radius: 4px; background: rgba(127, 127, 127, 0.2); overflow: hidden; }
 .ts-bar i { display: block; height: 100%; background: var(--accent, #4a8); }
-
-/* New game dialog: the trainer choice hides the game's own options */
-#newGameDlg .trainer-only { display: none; }
-#newGameDlg.trainer .trainer-only { display: block; }
-#newGameDlg.trainer .game-only { display: none; }
