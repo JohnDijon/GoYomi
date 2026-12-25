@@ -1804,7 +1804,7 @@ function setupControls() {
     const b = e.target.closest('[data-drill]');
     if (!b) return;
     const act = b.dataset.drill;
-    if (ts) ({ hint: tsHint, retry: tsReset, show: tsShow, next: tsNext, exit: () => exitTs() })[act]();
+    if (ts) ({ hint: tsHint, retry: tsReset, show: tsShow, move: tsShowMove, next: tsNext, exit: () => exitTs() })[act]();
     else if (drill) { if (act === 'next') nextProblem(); else exitDrill(); }
   };
   $('#btnTs').onclick = () => startTs();
@@ -2102,7 +2102,7 @@ function openTs() {
   stopCoach();
   resetCoachHeight();
   game = new Game({ komi: 0, setup: setupOf(p) });
-  Object.assign(ts, { p, start: game.current, nodes: p.tree, depth: 0, text: null, result: null, outcome: null, busy: false, timer: 0, right: false, hint: null, helped: false, almost: false });
+  Object.assign(ts, { p, start: game.current, nodes: p.tree, depth: 0, text: null, result: null, outcome: null, busy: false, timer: 0, right: false, hint: null, helped: false, almost: false, shown: false });
   settings.human = BLACK;
   mode = 'play'; scoring = null; resigned = 0; peek = null; armed = null; hintOn = false;
   passWarned = null; locatePt = null; threat = null; scout.cancel();
@@ -2139,20 +2139,46 @@ function tsResult(outcome) {
 }
 
 // A hint: the area of the answer on the board, and what kind of move it is.
+// Joseki moves carry a sentence on what the move does (main[5], without its
+// point); then the form and the variation's name stay back, as they give the
+// move away in a corner.
 function tsHint() {
   if (!ts.nodes || ts.busy) return;
   const main = ts.nodes.find(k => k[2] === 'R');
   if (!main) return;
+  ts.helped = true;
+  if (main[5]) {
+    ts.hint = { area: inView(hintArea(main[0]), ts.p.view), text: `Подсказка: верный ход — в зелёной области. Что он даёт: ${main[5]}` };
+    render();
+    return;
+  }
   const p = sgfPt(main[0]), before = game.current.board, after = before.clone();
   after.play(p);
   const what = formShort(shapeFacts(before, after, p).find(f => f.type === 'form'));
-  ts.helped = true;
   ts.hint = {
     area: hintArea(main[0]),
     text: `Подсказка: верный ход — в зелёной области${what ? `, по форме это ${what}` : ''}.` +
       (main[4] ? ` Вариант словаря: «${main[4]}».` : ''),
   };
   render();
+}
+
+// The hint's square moved inside the problem's view, when it fits there.
+function inView(a, v) {
+  if (!v) return a;
+  const shift = (lo, hi, vlo, vhi) => (hi - lo > vhi - vlo ? 0 : lo < vlo ? vlo - lo : hi > vhi ? vhi - hi : 0);
+  const dx = shift(a[0], a[2], v[0], v[2]), dy = shift(a[1], a[3], v[1], v[3]);
+  return [a[0] + dx, a[1] + dy, a[2] + dx, a[3] + dy];
+}
+
+// Joseki: plays the right move of this step for the player (it counts as help),
+// with its explanation, and the line goes on.
+function tsShowMove() {
+  if (!ts.nodes || ts.busy) return;
+  const main = ts.nodes.find(k => k[2] === 'R');
+  if (!main) return;
+  ts.helped = true;
+  tsClick(sgfPt(main[0]), true);
 }
 
 // Plays moves one by one (the opponent's answer, a refutation, the answer line).
@@ -2169,7 +2195,7 @@ function tsAuto(moves, done) {
   ts.timer = setTimeout(() => step(0), 450);
 }
 
-function tsClick(p) {
+function tsClick(p, shown = false) {
   if (ts.busy) return;
   if (!ts.nodes) { flash('Нажмите «Ещё раз» или «Следующая задача».'); return; }
   const r = game.check(p);
@@ -2181,6 +2207,7 @@ function tsClick(p) {
   const near = !n && ts.p.coll === 'joseki19' ? nearRight(ts.nodes, ptSgf(p)) : null;
   if (near) n = near;
   ts.hint = null;
+  ts.shown = shown;
   tsPlay(n === near && near ? near[0] : ptSgf(p));
   ts.depth += 2;
   // The move's own explanation (problems have them on the first moves, joseki
@@ -2198,6 +2225,7 @@ function tsClick(p) {
     return;
   }
   ts.right = true;
+  if (shown) ts.text = /^Верно: /.test(n[3] || '') ? n[3].replace(/^Верно: /, `Показан ход ${ptName(p)} — `) : `Показан ход ${ptName(p)}. ${n[3] || ''}`.trim();
   if (near) {
     ts.almost = true;
     ts.text = `Почти! Точный ход — ${ptName(sgfPt(near[0]))}, рядом с вашим ${ptName(p)}: играем его и продолжаем.${near[3] ? ` ${near[3]}` : ''}`;
@@ -2214,7 +2242,7 @@ function tsReset() {
   if (!ts) return;
   clearTimeout(ts.timer);
   game.goTo(ts.start);
-  Object.assign(ts, { nodes: ts.p.tree, depth: 0, text: null, outcome: null, busy: false, right: false, hint: null, almost: false });
+  Object.assign(ts, { nodes: ts.p.tree, depth: 0, text: null, outcome: null, busy: false, right: false, hint: null, almost: false, shown: false });
   render();
 }
 
@@ -2249,11 +2277,11 @@ function exitTs(note) {
 function tsStatus() {
   const more = ts.text ? ' Объяснение ниже ↓' : '';
   if (ts.outcome === 'missed') return `Неверно.${more}`;
-  if (ts.outcome === 'solved') return `Решено!${more}`;
+  if (ts.outcome === 'solved') return `${ts.shown ? 'Ход показан, линия пройдена.' : 'Решено!'}${more}`;
   if (ts.outcome === 'shown') return ts.busy ? 'Показываю ответ…' : `Ответ показан.${more}`;
   const almost = ts.text && ts.text.startsWith('Почти!');
-  if (ts.busy) return almost ? 'Почти! Ход белых…' : ts.right ? 'Верно! Ход белых…' : 'Ход белых…';
-  if (ts.nodes && ts.right) return `${almost ? 'Почти' : 'Верно'}, продолжайте: ход чёрных.${more}`;
+  if (ts.busy) return almost ? 'Почти! Ход белых…' : ts.shown ? 'Ход показан. Ход белых…' : ts.right ? 'Верно! Ход белых…' : 'Ход белых…';
+  if (ts.nodes && ts.right) return `${almost ? 'Почти' : ts.shown ? 'Ход показан' : 'Верно'}, продолжайте: ход чёрных.${more}`;
   if (ts.nodes && ts.hint) return 'Подсказка: ход в зелёной области.';
   return ts.nodes ? 'Задача: ход чёрных.' : 'Задача: нажмите «Ещё раз» или «Следующая задача».';
 }
@@ -2266,7 +2294,7 @@ function renderTs(bar) {
   html += `<p><b>${p.task}</b></p>`;
   if (ts.hint && ts.nodes) html += `<p class="ts-hint">${ts.hint.text}</p>`;
   if (ts.text) html += `<p>${linkPoints(ts.text)}</p>`;
-  if (ts.outcome === 'solved') html += '<p><b>Задача решена!</b></p>';
+  if (ts.outcome === 'solved') html += ts.shown ? '<p><b>Линия джосеки пройдена.</b></p>' : '<p><b>Задача решена!</b></p>';
   // The topics only once the problem is over: before, they would hint at the answer.
   if (ts.outcome && (p.tags || []).length) html += `<p class="muted small">Темы: ${TAGS.filter(t => p.tags.includes(t.key)).map(t => t.name).join(', ')}.</p>`;
   if (p.disputed && ts.outcome) html += '<p class="muted small">Спорная задача: KataGo оценивает позицию иначе, чем сборник, — ответ сборника может быть не единственным или не лучшим.</p>';
@@ -2277,7 +2305,10 @@ function renderTs(bar) {
   }
   const last = ts.index + 1 >= ts.queue.length;
   const hint = ts.nodes && !ts.busy && !ts.hint ? '<button data-drill="hint">Подсказка</button>' : '';
-  html += `<div class="row">${hint}<button data-drill="retry">Ещё раз</button><button data-drill="show">Показать ответ</button>` +
+  // Joseki show one move at a time (the line goes on); problems the whole answer.
+  const show = p.coll === 'joseki19' ? (ts.nodes && !ts.busy ? '<button data-drill="move">Показать ход</button>' : '')
+    : '<button data-drill="show">Показать ответ</button>';
+  html += `<div class="row">${hint}<button data-drill="retry">Ещё раз</button>${show}` +
     `<button data-drill="next">${last ? 'Закончить' : 'Следующая задача'}</button><button data-drill="exit">Выйти</button></div>`;
   setHTML(bar, html);
 }
